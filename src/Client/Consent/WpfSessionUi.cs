@@ -39,9 +39,13 @@ public sealed class WpfSessionUi : IConsentPrompt
     public Task<ConsentDecision> RequestAsync(CancellationToken ct)
     {
         var tcs = new TaskCompletionSource<ConsentDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Cancellation completes the decision with None at once, independent of the UI thread
+        // (the first TrySetResult wins, so a later window result is ignored).
+        var cancelReg = ct.Register(() => tcs.TrySetResult(ConsentDecision.None));
+        tcs.Task.ContinueWith(_ => cancelReg.Dispose(), TaskScheduler.Default);
         _dispatcher.InvokeAsync(() =>
         {
-            if (ct.IsCancellationRequested) { tcs.TrySetResult(ConsentDecision.None); return; }
+            if (ct.IsCancellationRequested || tcs.Task.IsCompleted) { tcs.TrySetResult(ConsentDecision.None); return; }
             var window = new ConsentWindow();
             var reg = ct.Register(() => _dispatcher.InvokeAsync(() => { if (window.IsVisible) window.Close(); }));
             window.Closed += (_, _) =>

@@ -26,7 +26,8 @@ public sealed class AccessState
     /// <summary>Raised after any change. Handlers must not throw; exceptions are swallowed.</summary>
     public event Action? Changed;
 
-    public void Grant(AccessKind kind)
+    /// <summary>Internal: only the consent flow (ConsentDecision.ApplyTo) may grant.</summary>
+    internal void Grant(AccessKind kind)
     {
         if (kind is not (AccessKind.View or AccessKind.Control))
             throw new ArgumentOutOfRangeException(nameof(kind));
@@ -95,12 +96,14 @@ public readonly record struct ConsentDecision(bool View, bool Control)
         return new ConsentDecision(true, controlChecked);
     }
 
-    public bool GrantsAnything => View || Control;
+    /// <summary>Control without view is meaningless and is treated as no consent at all.</summary>
+    public bool GrantsAnything => View;
 
-    public void ApplyTo(AccessState state)
+    internal void ApplyTo(AccessState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        if (View) state.Grant(AccessKind.View);
+        if (!View) return;   // Control=true with View=false is treated as None
+        state.Grant(AccessKind.View);
         if (Control) state.Grant(AccessKind.Control);
     }
 }

@@ -117,6 +117,26 @@ public class AccessStateTests
     }
 
     [Fact]
+    public void Consent_control_without_view_applies_as_none()
+    {
+        var s = new AccessState();
+        new ConsentDecision(View: false, Control: true).ApplyTo(s);
+        Assert.False(s.ViewAllowed);
+        Assert.False(s.ControlAllowed);
+        Assert.False(new ConsentDecision(false, true).GrantsAnything);
+    }
+
+    [Fact]
+    public void No_public_member_can_grant_access()
+    {
+        var publicGrants = typeof(AccessState).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(m => m.Name is "Grant")
+            .Concat(typeof(ConsentDecision).GetMethods().Where(m => m.Name is "ApplyTo"));
+        Assert.Empty(publicGrants);
+        Assert.Null(typeof(AccessState).GetProperty(nameof(AccessState.ControlAllowed))!.SetMethod);
+    }
+
+    [Fact]
     public void Consent_apply_grants_only_what_was_chosen()
     {
         var s = new AccessState();
