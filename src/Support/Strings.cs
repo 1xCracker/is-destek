@@ -20,4 +20,15 @@ public static class Strings
     public static string ErrorCodeUsed => Get(nameof(ErrorCodeUsed));
     public static string ErrorCodeExpired => Get(nameof(ErrorCodeExpired));
     public static string ErrorNetwork => Get(nameof(ErrorNetwork));
+    public static string AppTitle => Get(nameof(AppTitle));
+    public static string StatusConnecting => Get(nameof(StatusConnecting));
+    public static string StatusSecuring => Get(nameof(StatusSecuring));
+    public static string StatusWaitingForAccess => Get(nameof(StatusWaitingForAccess));
+    public static string StatusViewOnly => Get(nameof(StatusViewOnly));
+    public static string StatusControl => Get(nameof(StatusControl));
+    public static string StatusEnded => Get(nameof(StatusEnded));
+    public static string StatusPeerLeft => Get(nameof(StatusPeerLeft));
+    public static string InputBlockedNotice => Get(nameof(InputBlockedNotice));
+    public static string ErrorCodeFormat => Get(nameof(ErrorCodeFormat));
+    public static string ErrorRelayAddress => Get(nameof(ErrorRelayAddress));
 }

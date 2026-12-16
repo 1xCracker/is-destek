@@ -13,4 +13,15 @@
   <data name="ErrorCodeUsed" xml:space="preserve"><value>Bu kod daha önce kullanılmış.</value></data>
   <data name="ErrorCodeExpired" xml:space="preserve"><value>Kodun süresi dolmuş.</value></data>
   <data name="ErrorNetwork" xml:space="preserve"><value>Ağ bağlantısı kesildi.</value></data>
+  <data name="AppTitle" xml:space="preserve"><value>Uzak Destek</value></data>
+  <data name="StatusConnecting" xml:space="preserve"><value>Bağlanılıyor…</value></data>
+  <data name="StatusSecuring" xml:space="preserve"><value>Güvenli bağlantı kuruluyor…</value></data>
+  <data name="StatusWaitingForAccess" xml:space="preserve"><value>Bağlandı. Müşterinin izni bekleniyor…</value></data>
+  <data name="StatusViewOnly" xml:space="preserve"><value>Ekran görüntüleniyor (kontrol izni yok)</value></data>
+  <data name="StatusControl" xml:space="preserve"><value>Ekran görüntüleniyor ve kontrol ediliyor</value></data>
+  <data name="StatusEnded" xml:space="preserve"><value>Oturum sona erdi.</value></data>
+  <data name="StatusPeerLeft" xml:space="preserve"><value>Müşteri oturumu sonlandırdı.</value></data>
+  <data name="InputBlockedNotice" xml:space="preserve"><value>Bu pencere kontrol edilemiyor (örneğin yönetici izni penceresi).</value></data>
+  <data name="ErrorCodeFormat" xml:space="preserve"><value>12 haneli kodu girin.</value></data>
+  <data name="ErrorRelayAddress" xml:space="preserve"><value>Aracı sunucu adresi geçersiz.</value></data>
 </root>

@@ -1,12 +1,27 @@
 ﻿<Window x:Class="Support.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Support"
-        mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
-
-    </Grid>
+        Width="1100" Height="720" MinWidth="520" MinHeight="360"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="12,10">
+            <TextBlock x:Name="CodeLabelText" VerticalAlignment="Center" FontSize="14" Foreground="#555"/>
+            <TextBox x:Name="CodeBox" Width="170" Margin="10,0,0,0" FontSize="16" FontFamily="Consolas"
+                     MaxLength="16" VerticalContentAlignment="Center" KeyDown="OnCodeKeyDown"/>
+            <Button x:Name="ConnectButton" Margin="10,0,0,0" Padding="14,4" Click="OnConnect"/>
+            <Button x:Name="DisconnectButton" Margin="10,0,0,0" Padding="14,4" Click="OnDisconnect" IsEnabled="False"/>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Margin="16,0,0,0" FontSize="13" TextWrapping="Wrap"/>
+        </StackPanel>
+        <TextBlock x:Name="NoticeText" DockPanel.Dock="Top" Margin="12,0,12,6" FontSize="13"
+                   Foreground="DarkOrange" TextWrapping="Wrap" Visibility="Collapsed"/>
+        <!-- The view area: the image is drawn with uniform scaling, centred (letterboxed). Mouse positions are taken
+             relative to this grid and mapped with RemoteViewer.ToRemote. -->
+        <Grid x:Name="ViewArea" Background="Black" Focusable="True" FocusVisualStyle="{x:Null}" ClipToBounds="True"
+              MouseMove="OnViewMouseMove" MouseDown="OnViewMouseDown" MouseUp="OnViewMouseUp"
+              MouseWheel="OnViewMouseWheel" PreviewKeyDown="OnViewKeyDown" PreviewKeyUp="OnViewKeyUp"
+              LostKeyboardFocus="OnViewLostFocus">
+            <Image x:Name="RemoteImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                   IsHitTestVisible="False"/>
+        </Grid>
+    </DockPanel>
 </Window>

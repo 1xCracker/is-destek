@@ -12,4 +12,8 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Support.Tests" />
+  </ItemGroup>
+
 </Project>
