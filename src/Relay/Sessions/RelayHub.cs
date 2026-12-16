@@ -83,6 +83,8 @@ public sealed class RelayHub
                 _rooms[hash] = newRoom;
                 room = newRoom;
                 _log.LogInformation("Host registered, awaiting peer");
+                // Ack so the host knows the code is live before showing it. SessionId empty (never echo the hash).
+                await SendAsync(room, ws, new Envelope(MessageType.Created, "", []).Serialize(), ct);
             }
             else
             {

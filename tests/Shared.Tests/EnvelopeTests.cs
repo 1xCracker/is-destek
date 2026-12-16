@@ -79,5 +79,6 @@ public class MessageTypeValueTests
         Assert.Equal(4, (int)MessageType.Error);
         Assert.Equal(5, (int)MessageType.Close);
         Assert.Equal(6, (int)MessageType.Create);
+        Assert.Equal(7, (int)MessageType.Created);
     }
 }

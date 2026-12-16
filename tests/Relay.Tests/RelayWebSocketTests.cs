@@ -37,14 +37,6 @@ public class RelayWebSocketTests : IClassFixture<RelayWebSocketTests.Factory>
 
     private static string NewCode() => SessionCode.Generate();
 
-    /// <summary>A real host waits for its registration before showing the code; tests do the same.</summary>
-    public static async Task WaitRegisteredAsync(Factory f, string code)
-    {
-        var reg = f.Services.GetRequiredService<SessionRegistry>();
-        var hash = RouteHash.Of(code);
-        for (var i = 0; i < 500 && !reg.ContainsByHash(hash); i++) await Task.Delay(10);
-    }
-
     private async Task<WebSocket> ConnectAsync(string code, bool host = false, bool sendHello = true)
     {
         var client = _factory.Server.CreateWebSocketClient();
@@ -53,7 +45,7 @@ public class RelayWebSocketTests : IClassFixture<RelayWebSocketTests.Factory>
         {
             var hello = new Envelope(host ? MessageType.Create : MessageType.Hello, "", Encoding.ASCII.GetBytes(RouteHash.Of(code)));
             await ws.SendAsync(hello.Serialize(), WebSocketMessageType.Binary, true, CancellationToken.None);
-            if (host) await WaitRegisteredAsync(_factory, code);
+            if (host) Assert.Equal(MessageType.Created, (await ReceiveAsync(ws)).Type);
         }
         return ws;
     }
@@ -172,7 +164,6 @@ public class RelayCreateTests : IClassFixture<RelayWebSocketTests.Factory>
         var payload = Encoding.ASCII.GetBytes(RouteHash.Of(code)).Concat(extra ?? []).ToArray();
         var bytes = new Envelope(type, "", payload).Serialize();
         await ws.SendAsync(bytes, WebSocketMessageType.Binary, true, CancellationToken.None);
-        if (type == MessageType.Create) await RelayWebSocketTests.WaitRegisteredAsync(_factory, code);
         return (ws, new List<byte[]> { bytes });
     }
 
@@ -188,6 +179,7 @@ public class RelayCreateTests : IClassFixture<RelayWebSocketTests.Factory>
     {
         var code = SessionCode.Generate();
         var (host, _) = await OpenAsync(MessageType.Create, code, new byte[] { 0, 0, 1, 44 });
+        Assert.Equal(MessageType.Created, (await RecvAsync(host)).Type); // joiner only after the ack
         var (joiner, _) = await OpenAsync(MessageType.Hello, code);
         Assert.Equal(MessageType.Joined, (await RecvAsync(host)).Type);
         Assert.Equal(MessageType.Joined, (await RecvAsync(joiner)).Type);
@@ -200,6 +192,9 @@ public class RelayCreateTests : IClassFixture<RelayWebSocketTests.Factory>
     {
         var code = SessionCode.Generate();
         var (host, _) = await OpenAsync(MessageType.Create, code);
+        var created = await RecvAsync(host);
+        Assert.Equal(MessageType.Created, created.Type);
+        Assert.Empty(created.Payload);
         var (dup, _) = await OpenAsync(MessageType.Create, code);
         var err = await RecvAsync(dup);
         Assert.Equal(MessageType.Error, err.Type);
@@ -224,6 +219,7 @@ public class RelayCreateTests : IClassFixture<RelayWebSocketTests.Factory>
         var code = SessionCode.Generate();
         var raw = Encoding.ASCII.GetBytes(code);
         var (host, sent1) = await OpenAsync(MessageType.Create, code);
+        Assert.Equal(MessageType.Created, (await RecvAsync(host)).Type);
         var (joiner, sent2) = await OpenAsync(MessageType.Hello, code);
         var received = new[] { await RecvAsync(host), await RecvAsync(joiner) };
         foreach (var f in sent1.Concat(sent2).Concat(received.Select(e => e.Serialize())))

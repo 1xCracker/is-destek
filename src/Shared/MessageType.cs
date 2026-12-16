@@ -8,5 +8,6 @@ public enum MessageType
     Ciphertext,
     Error,
     Close,
-    Create
+    Create,
+    Created
 }
