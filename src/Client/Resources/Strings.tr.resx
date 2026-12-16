@@ -18,4 +18,11 @@
   <data name="ConsentAllowControl" xml:space="preserve"><value>Fare ve klavyemin kontrolüne izin ver</value></data>
   <data name="ConsentAllow" xml:space="preserve"><value>Seçilenlere izin ver</value></data>
   <data name="ConsentDeny" xml:space="preserve"><value>Reddet</value></data>
+  <data name="AppTitle" xml:space="preserve"><value>Uzak Destek</value></data>
+  <data name="CodeHint" xml:space="preserve"><value>Bu kodu destek uzmanınıza verin.</value></data>
+  <data name="CodeExpiresIn" xml:space="preserve"><value>Kalan süre: {0}</value></data>
+  <data name="CodePreparing" xml:space="preserve"><value>Kodunuz hazırlanıyor...</value></data>
+  <data name="CodePairing" xml:space="preserve"><value>Bir destek uzmanı bağlanıyor. Lütfen istek penceresini yanıtlayın.</value></data>
+  <data name="ErrorRelayUnavailable" xml:space="preserve"><value>Destek sunucusuna ulaşılamadı.</value></data>
+  <data name="TryAgain" xml:space="preserve"><value>Tekrar dene</value></data>
 </root>

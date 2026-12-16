@@ -42,5 +42,14 @@ public partial class SessionBanner : Window
         base.OnClosing(e);
     }
 
+    protected override void OnStateChanged(EventArgs e)
+    {
+        // Task 8 Minor 4: the indicator must stay visible while access is live; undo any minimize
+        // (taskbar, Win+Down, "show desktop").
+        if (!_sessionEnded && WindowState != WindowState.Normal)
+            Dispatcher.BeginInvoke(() => { if (!_sessionEnded) WindowState = WindowState.Normal; });
+        base.OnStateChanged(e);
+    }
+
     private void OnDisconnect(object sender, RoutedEventArgs e) => _disconnect();
 }

@@ -25,4 +25,11 @@ public static class Strings
     public static string ConsentAllowControl => Get(nameof(ConsentAllowControl));
     public static string ConsentAllow => Get(nameof(ConsentAllow));
     public static string ConsentDeny => Get(nameof(ConsentDeny));
+    public static string AppTitle => Get(nameof(AppTitle));
+    public static string CodeHint => Get(nameof(CodeHint));
+    public static string CodeExpiresIn => Get(nameof(CodeExpiresIn));
+    public static string CodePreparing => Get(nameof(CodePreparing));
+    public static string CodePairing => Get(nameof(CodePairing));
+    public static string ErrorRelayUnavailable => Get(nameof(ErrorRelayUnavailable));
+    public static string TryAgain => Get(nameof(TryAgain));
 }

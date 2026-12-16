@@ -18,4 +18,11 @@
   <data name="ConsentAllowControl" xml:space="preserve"><value>Allow control of my mouse and keyboard</value></data>
   <data name="ConsentAllow" xml:space="preserve"><value>Allow selected</value></data>
   <data name="ConsentDeny" xml:space="preserve"><value>Deny</value></data>
+  <data name="AppTitle" xml:space="preserve"><value>Remote Support</value></data>
+  <data name="CodeHint" xml:space="preserve"><value>Give this code to your support person.</value></data>
+  <data name="CodeExpiresIn" xml:space="preserve"><value>Expires in {0}</value></data>
+  <data name="CodePreparing" xml:space="preserve"><value>Preparing your code...</value></data>
+  <data name="CodePairing" xml:space="preserve"><value>A support person is connecting. Please answer the request window.</value></data>
+  <data name="ErrorRelayUnavailable" xml:space="preserve"><value>Could not reach the support server.</value></data>
+  <data name="TryAgain" xml:space="preserve"><value>Try again</value></data>
 </root>
