@@ -449,6 +449,8 @@ public class SupportSessionTests
         { ChannelMessageKind.Access, [1, 2] },
         { ChannelMessageKind.ScreenInfo, [1, 2, 3] },
         { ChannelMessageKind.ScreenInfo, ChannelMessage.ScreenInfoBody(new Size(100_000, 1080)) },   // above the canvas bound
+        { ChannelMessageKind.ScreenInfo, ChannelMessage.ScreenInfoBody(new Size(8193, 1080)) },      // one above the cap
+        { ChannelMessageKind.ScreenInfo, ChannelMessage.ScreenInfoBody(new Size(1920, 8193)) },
         { ChannelMessageKind.InputBlocked, [1] },
     };
 
@@ -487,6 +489,88 @@ public class SupportSessionTests
         h.Transport.Deliver(MessageType.Ciphertext, record);
         Assert.Equal(SupportEndReason.ProtocolError, await h.EndedAsync());
         Assert.False(h.Session.ControlAllowed);
+    }
+
+    [Fact]
+    public async Task Screen_info_at_the_cap_is_accepted()
+    {
+        Assert.Equal(8192, SupportSession.MaxScreenDimension);
+        var h = new Harness();
+        h.Start();
+        await h.ConnectedAsync();
+        await h.GrantAsync(view: true, control: false);
+        h.DeliverSecure(ChannelMessageKind.ScreenInfo, ChannelMessage.ScreenInfoBody(new Size(8192, 8192)));
+        using var cts = new CancellationTokenSource(Timeout);
+        Assert.Equal(new Size(8192, 8192), await h.Screens.Reader.ReadAsync(cts.Token));
+        Assert.Equal(SupportEndReason.None, h.Session.EndReason);
+        h.Session.Disconnect();
+        Assert.Equal(SupportEndReason.LocalDisconnect, await h.EndedAsync());
+    }
+
+    // ---------------- end ordering ----------------
+
+    [Fact]
+    public async Task End_reason_is_never_default_once_the_end_flag_is_observed()
+    {
+        for (int round = 0; round < 200; round++)
+        {
+            var h = new Harness();
+            using var go = new ManualResetEventSlim(false);
+            bool sawDefault = false, sawEnd = false;
+            var reader = Task.Run(() =>
+            {
+                go.Wait();
+                var spin = System.Diagnostics.Stopwatch.StartNew();
+                while (spin.Elapsed < TimeSpan.FromSeconds(5))
+                {
+                    if (!h.Session.HasEnded) continue;
+                    sawEnd = true;
+                    if (h.Session.EndReason == SupportEndReason.None) sawDefault = true;
+                    return;
+                }
+            });
+            var writers = Enumerable.Range(0, 4).Select(_ => Task.Run(() => { go.Wait(); h.Session.Disconnect(); })).ToArray();
+            go.Set();
+            await Task.WhenAll(writers);
+            await reader.WaitAsync(Timeout);
+            Assert.True(sawEnd);
+            Assert.False(sawDefault, $"EndReason was None after the end flag was set (round {round})");
+            Assert.Equal(SupportEndReason.LocalDisconnect, h.Session.EndReason);
+        }
+    }
+
+    [Fact]
+    public async Task End_flag_is_not_visible_while_the_reason_is_being_written()
+    {
+        // Deterministic version of the race: pause End() right after it has claimed the end.
+        var h = new Harness();
+        using var inWindow = new ManualResetEventSlim(false);
+        using var resume = new ManualResetEventSlim(false);
+        h.Session.EndClaimedHook = () => { inWindow.Set(); resume.Wait(Timeout); };
+        var writer = Task.Run(() => h.Session.Disconnect());
+        Assert.True(inWindow.Wait(Timeout));
+        // Inside the window: either the end is not visible yet, or it is visible with its real reason.
+        Assert.False(h.Session.HasEnded && h.Session.EndReason == SupportEndReason.None);
+        Assert.False(h.Session.HasEnded);
+        resume.Set();
+        await writer.WaitAsync(Timeout);
+        Assert.True(h.Session.HasEnded);
+        Assert.Equal(SupportEndReason.LocalDisconnect, h.Session.EndReason);
+    }
+
+    [Fact]
+    public async Task Finished_session_releases_its_cancellation_source_and_send_gate()
+    {
+        var h = new Harness();
+        h.Start();
+        await h.ConnectedAsync();
+        h.Session.Disconnect();
+        await h.EndedAsync();
+        await h.Session.Completion.WaitAsync(Timeout);
+        Assert.True(h.Session.ResourcesReleased);
+        // Calls after the end stay harmless.
+        h.Session.Disconnect();
+        h.Session.SendInput(Move);
     }
 
     // ---------------- exit (R7) ----------------

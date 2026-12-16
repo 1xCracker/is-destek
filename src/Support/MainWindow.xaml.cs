@@ -27,8 +27,7 @@ public partial class MainWindow : Window
     private readonly Uri? _relayUrl;   // null: the configured relay address is malformed; nothing connects
     private readonly RemoteViewer _viewer = new();
     private readonly DispatcherTimer _noticeTimer;
-    private readonly HashSet<int> _keysDown = new();
-    private readonly HashSet<int> _buttonsDown = new();
+    private readonly HeldInput _held = new();   // buttons/keys held remotely (released on capture/focus loss)
     private SupportSession? _session;
     private bool _shutDown;
 
@@ -70,7 +69,7 @@ public partial class MainWindow : Window
         session.AccessChanged += (_, control) => Dispatcher.InvokeAsync(() =>
         {
             if (_session != session) return;
-            if (!control) { _keysDown.Clear(); _buttonsDown.Clear(); }   // nothing can be sent any more
+            if (!control) _held.Clear();   // nothing can be sent any more
             Render();
         });
         session.ScreenInfoReceived += size => Dispatcher.InvokeAsync(() =>
@@ -113,8 +112,7 @@ public partial class MainWindow : Window
     {
         if (_session != session) return;
         _session = null;
-        _keysDown.Clear();
-        _buttonsDown.Clear();
+        _held.Clear();
         RemoteImage.Source = null;
         _viewer.Dispose();
         ShowStatus(SupportEndText.For(reason), error: reason is not (SupportEndReason.LocalDisconnect
@@ -212,7 +210,8 @@ public partial class MainWindow : Window
     {
         if (!TryControl(out var s, out var remote, out var view)) return;
         var (x, y, inside) = Map(e, view, remote);
-        if (!inside && _buttonsDown.Count == 0) return;   // hovering in the bars: nothing to do
+        if (!inside && !_held.AnyButtonDown) return;   // hovering in the bars: nothing to do
+        _held.NoteMove(x, y);
         s.SendInput(new InputEvent(InputKind.MouseMove, x, y, 0, 0, false));
     }
 
@@ -223,21 +222,24 @@ public partial class MainWindow : Window
         if (!TryControl(out var s, out var remote, out var view)) return;
         var (x, y, inside) = Map(e, view, remote);
         if (!inside) return;   // a click in a letterbox bar is not a click on the remote screen edge
+        var down = _held.ButtonDown(button, x, y);
         ViewArea.CaptureMouse();
-        _buttonsDown.Add(button);
-        s.SendInput(new InputEvent(InputKind.MouseButton, x, y, button, 0, true));
+        s.SendInput(down);
         e.Handled = true;
     }
 
     private void OnViewMouseUp(object sender, MouseButtonEventArgs e)
     {
         if (ButtonIndex(e.ChangedButton) is not { } button) return;
-        bool wasDown = _buttonsDown.Remove(button);
-        if (_buttonsDown.Count == 0) ViewArea.ReleaseMouseCapture();
-        if (!wasDown || !TryControl(out var s, out var remote, out var view)) return;
-        var (x, y, _) = Map(e, view, remote);
-        s.SendInput(new InputEvent(InputKind.MouseButton, x, y, button, 0, false));
-        e.Handled = true;
+        InputEvent? up = null;
+        if (TryControl(out var s, out var remote, out var view))
+        {
+            var (x, y, _) = Map(e, view, remote);
+            up = _held.ButtonUp(button, x, y);
+            if (up is not null) s.SendInput(up);
+        }
+        if (!_held.AnyButtonDown) ViewArea.ReleaseMouseCapture();   // the set is already updated: no double up
+        if (up is not null) e.Handled = true;
     }
 
     private void OnViewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -264,18 +266,35 @@ public partial class MainWindow : Window
         };
         int vk = KeyInterop.VirtualKeyFromKey(key);
         if (vk <= 0) return;
-        if (down) _keysDown.Add(vk);
-        else if (!_keysDown.Remove(vk)) { e.Handled = true; return; }   // never send an up without a down
-        s.SendInput(new InputEvent(InputKind.Key, 0, 0, 0, vk, down));
+        var ev = down ? _held.KeyDown(vk) : _held.KeyUp(vk);   // never an up without a down
+        if (ev is not null) s.SendInput(ev);
         e.Handled = true;   // keep Tab, arrows, Alt in the remote session
     }
 
-    /// <summary>Leaving the view releases what is still held remotely, so no key or button stays stuck.</summary>
-    private void OnViewLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    // ---------------- releasing held input ----------------
+
+    /// <summary>Capture lost (another window, Alt+Tab, a system dialog): release every held button.</summary>
+    private void OnViewLostMouseCapture(object sender, MouseEventArgs e) => ReleaseHeld(keys: false);
+
+    /// <summary>Keyboard focus left the view: release held keys and buttons.</summary>
+    private void OnViewLostFocus(object sender, KeyboardFocusChangedEventArgs e) => ReleaseHeld(keys: true);
+
+    /// <summary>Window deactivated: release everything so nothing stays stuck on the customer's machine.</summary>
+    protected override void OnDeactivated(EventArgs e)
     {
+        base.OnDeactivated(e);
+        ReleaseHeld(keys: true);
+    }
+
+    private void ReleaseHeld(bool keys)
+    {
+        var ups = new List<InputEvent>(_held.ReleaseButtons());
+        if (keys) ups.AddRange(_held.ReleaseKeys());
+        if (ups.Count == 0) return;
+        // While control is on the ups are sent; otherwise SendInput drops them (control off: nothing is held).
         if (TryControl(out var s, out _, out _))
-            foreach (int vk in _keysDown) s.SendInput(new InputEvent(InputKind.Key, 0, 0, 0, vk, false));
-        _keysDown.Clear();
+            foreach (var up in ups) s.SendInput(up);
+        if (Mouse.Captured == ViewArea) ViewArea.ReleaseMouseCapture();
     }
 
     private static int? ButtonIndex(MouseButton b) => b switch

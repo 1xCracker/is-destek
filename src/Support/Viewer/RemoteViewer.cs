@@ -34,7 +34,7 @@ public sealed record DecodedTile(Size Canvas, Rectangle Destination, byte[] Pixe
 public sealed class RemoteViewer : IDisposable
 {
     /// <summary>Largest accepted remote width or height (also bounds the bitmap allocation).</summary>
-    public const int MaxDimension = 16384;
+    public const int MaxDimension = 8192;
 
     private WriteableBitmap? _bitmap;
     private Size _canvas;

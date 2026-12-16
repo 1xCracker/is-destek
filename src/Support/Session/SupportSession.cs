@@ -27,6 +27,23 @@ public sealed class SupportSession
     /// <summary>Input events waiting for the network while control is on; beyond this they are dropped.</summary>
     public const int InputQueueCapacity = 1024;
 
+    /// <summary>Largest accepted remote width or height in ScreenInfo; larger is a protocol error.</summary>
+    public const int MaxScreenDimension = RemoteViewer.MaxDimension;
+
+    // _endSet: 0 = running, 2 = end claimed (reason being written), 1 = ended (reason published).
+    private const int EndRunning = 0, EndPublished = 1, EndClaimed = 2;
+
+    /// <summary>True only once the end reason is published (never while it is still being written).</summary>
+    internal bool HasEnded => Volatile.Read(ref _endSet) == EndPublished;
+
+    /// <summary>Test hook: the cancellation source and send gate were disposed when the run finished.</summary>
+    internal bool ResourcesReleased => Volatile.Read(ref _released) != 0;
+
+    /// <summary>Test hook: runs inside End() after the end is claimed and before the reason is published.</summary>
+    internal Action? EndClaimedHook;
+
+    private int _released;
+
     private readonly Func<CancellationToken, Task<IRelayTransport>> _connect;
     private readonly Func<string, string> _hashForRouting;
     private readonly CancellationTokenSource _stop = new();
@@ -59,7 +76,8 @@ public sealed class SupportSession
 
     public SupportSessionState State => _state;
 
-    public SupportEndReason EndReason => Volatile.Read(ref _endSet) == 0 ? SupportEndReason.None : _endReason;
+    /// <summary>None until the end is published; then the first reason. The reason is written before the flag.</summary>
+    public SupportEndReason EndReason => Volatile.Read(ref _endSet) == EndPublished ? _endReason : SupportEndReason.None;
 
     /// <summary>The customer's latest Access grants view (cleared on any end).</summary>
     public bool ViewAllowed => _view;
@@ -194,10 +212,11 @@ public sealed class SupportSession
             await ObserveAsync(sendTask);
             _input.Writer.TryComplete();
             while (_input.Reader.TryRead(out _)) { }
+            var reason = AwaitPublishedEndReason();
 
             if (transport is not null)
             {
-                if (sendCloseOnExit && EndReason is not SupportEndReason.AuthenticationFailed)
+                if (sendCloseOnExit && reason is not SupportEndReason.AuthenticationFailed)
                 {
                     try
                     {
@@ -210,9 +229,15 @@ public sealed class SupportSession
                 try { await transport.DisposeAsync(); } catch { }
             }
             channel?.Dispose();
+            // Nothing uses these after this point: End() returns early once the end is claimed, and the send
+            // loop (the only gate user) has been observed above.
+            linked.Dispose();
+            _stop.Dispose();
+            _sendGate.Dispose();
+            Volatile.Write(ref _released, 1);
             SetState(SupportSessionState.Ended);
             _secured.TrySetResult();
-            try { Ended?.Invoke(EndReason); } catch { }
+            try { Ended?.Invoke(reason); } catch { }
         }
     }
 
@@ -353,11 +378,22 @@ public sealed class SupportSession
     private void End(SupportEndReason reason)
     {
         ClearAccess();
-        if (Interlocked.CompareExchange(ref _endSet, 2, 0) != 0) return;
-        _endReason = reason;
-        Volatile.Write(ref _endSet, 1);
+        if (Interlocked.CompareExchange(ref _endSet, EndClaimed, EndRunning) != EndRunning) return;
+        EndClaimedHook?.Invoke();
+        _endReason = reason;   // written before the flag is published: a reader never sees "ended" with None
         // Callbacks run off the caller's thread (Disconnect is called from the UI thread).
         try { _ = _stop.CancelAsync(); } catch (ObjectDisposedException) { }
+        // Published last: the run's finally waits for this before disposing _stop, so the cancel above never
+        // races with that dispose.
+        Volatile.Write(ref _endSet, EndPublished);
+    }
+
+    /// <summary>Waits out a concurrent End() that has claimed the end but not yet published its reason.</summary>
+    private SupportEndReason AwaitPublishedEndReason()
+    {
+        var spin = new SpinWait();
+        while (Volatile.Read(ref _endSet) == EndClaimed) spin.SpinOnce();
+        return EndReason;
     }
 
     private void ClearAccess()

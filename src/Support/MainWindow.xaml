@@ -19,7 +19,7 @@
         <Grid x:Name="ViewArea" Background="Black" Focusable="True" FocusVisualStyle="{x:Null}" ClipToBounds="True"
               MouseMove="OnViewMouseMove" MouseDown="OnViewMouseDown" MouseUp="OnViewMouseUp"
               MouseWheel="OnViewMouseWheel" PreviewKeyDown="OnViewKeyDown" PreviewKeyUp="OnViewKeyUp"
-              LostKeyboardFocus="OnViewLostFocus">
+              LostKeyboardFocus="OnViewLostFocus" LostMouseCapture="OnViewLostMouseCapture">
             <Image x:Name="RemoteImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
                    IsHitTestVisible="False"/>
         </Grid>
