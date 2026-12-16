@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Client.Tests" />
+    <!-- Task 11: the end-to-end suite uses the same internal seams (transport factory, injector sender). -->
+    <InternalsVisibleTo Include="EndToEnd" />
   </ItemGroup>
 
 </Project>
