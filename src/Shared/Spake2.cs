@@ -11,22 +11,14 @@ using ECPoint = Org.BouncyCastle.Math.EC.ECPoint;
 
 namespace Shared;
 
-/// <summary>Outcome of a SPAKE2 exchange.</summary>
+/// <summary>Outcome of <see cref="Spake2.Finish"/>: only this party's confirmation tag.</summary>
 /// <remarks>
-/// <see cref="Key"/> must not be used until the peer's confirmation tag has been
-/// checked with <see cref="Spake2.VerifyPeerConfirmation"/>; send
-/// <see cref="ConfirmationTag"/> to the peer so it can do the same.
+/// Send <see cref="ConfirmationTag"/> to the peer. The session key is never exposed here;
+/// it is released only by a successful <see cref="Spake2.VerifyPeerConfirmation"/>.
 /// </remarks>
 public sealed class SpakeResult
 {
-    internal SpakeResult(byte[] key, byte[] confirmationTag)
-    {
-        Key = key;
-        ConfirmationTag = confirmationTag;
-    }
-
-    /// <summary>32-byte session key: HKDF-SHA256(Ke, info "remote-support-v1").</summary>
-    public byte[] Key { get; }
+    internal SpakeResult(byte[] confirmationTag) => ConfirmationTag = confirmationTag;
 
     /// <summary>This party's RFC 9382 key confirmation MAC (cA for the client, cB for the server).</summary>
     public byte[] ConfirmationTag { get; }
@@ -64,6 +56,10 @@ public sealed class Spake2
     private readonly byte[] _idA, _idB, _aad;
     private readonly byte[] _ownMessage;
     private byte[]? _expectedPeerTag;
+    private byte[]? _pendingKey;
+    private State _state = State.Started;
+
+    private enum State { Started, AwaitingConfirmation, Released, Failed }
 
     /// <param name="password">The 9-digit session code.</param>
     /// <param name="isClient">True for party A (customer client), false for party B.</param>
@@ -104,12 +100,15 @@ public sealed class Spake2
     /// <summary>This party's public message (pA or pB), 65-byte SEC1 uncompressed point.</summary>
     public byte[] Start() => (byte[])_ownMessage.Clone();
 
-    /// <summary>Processes the peer's message and derives the session key and confirmation tag.</summary>
+    /// <summary>
+    /// Processes the peer's message and returns this party's confirmation tag. The session key
+    /// is held internally until <see cref="VerifyPeerConfirmation"/> succeeds.
+    /// </summary>
     /// <exception cref="CryptographicException">The peer message is not a valid P-256 point.</exception>
     public SpakeResult Finish(byte[] peerMessage)
     {
         ArgumentNullException.ThrowIfNull(peerMessage);
-        if (_expectedPeerTag is not null)
+        if (_state != State.Started)
             throw new InvalidOperationException("Finish may only be called once.");
 
         var peer = DecodePeerPoint(peerMessage);
@@ -145,17 +144,45 @@ public sealed class Spake2
 
         Ke = ke;
         _expectedPeerTag = _isA ? cB : cA;
-        return new SpakeResult(key, _isA ? cA : cB);
+        _pendingKey = key;
+        _state = State.AwaitingConfirmation;
+        return new SpakeResult(_isA ? cA : cB);
     }
 
-    /// <summary>Constant-time check of the peer's confirmation tag. Call after <see cref="Finish"/>.</summary>
-    public bool VerifyPeerConfirmation(byte[] peerTag)
+    /// <summary>
+    /// Constant-time check of the peer's confirmation tag. On success the 32-byte session key
+    /// (HKDF-SHA256(Ke, info "remote-support-v1")) is released through <paramref name="key"/>,
+    /// exactly once. On failure <paramref name="key"/> is empty, all key material is zeroed and
+    /// the instance becomes unusable. Either way, any later call throws.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="Finish"/> was not called, or verification was already attempted.
+    /// </exception>
+    public bool VerifyPeerConfirmation(ReadOnlySpan<byte> peerTag, out byte[] key)
     {
-        ArgumentNullException.ThrowIfNull(peerTag);
-        if (_expectedPeerTag is null)
+        if (_state == State.Started)
             throw new InvalidOperationException("Finish must be called first.");
-        return peerTag.Length == _expectedPeerTag.Length
-            && CryptographicOperations.FixedTimeEquals(peerTag, _expectedPeerTag);
+        if (_state != State.AwaitingConfirmation)
+            throw new InvalidOperationException("Peer confirmation was already checked; this exchange is closed.");
+
+        bool ok = peerTag.Length == _expectedPeerTag!.Length
+               && CryptographicOperations.FixedTimeEquals(peerTag, _expectedPeerTag);
+
+        if (ok)
+        {
+            key = _pendingKey!;     // ownership moves to the caller
+            _state = State.Released;
+        }
+        else
+        {
+            CryptographicOperations.ZeroMemory(_pendingKey);
+            key = Array.Empty<byte>();
+            _state = State.Failed;
+        }
+        _pendingKey = null;
+        CryptographicOperations.ZeroMemory(_expectedPeerTag);
+        if (Ke is not null) CryptographicOperations.ZeroMemory(Ke);
+        return ok;
     }
 
     private static ECPoint DecodePeerPoint(byte[] message)

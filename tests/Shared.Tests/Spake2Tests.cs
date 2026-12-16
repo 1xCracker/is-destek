@@ -10,31 +10,32 @@ public class Spake2Tests
     {
         var c = new Spake2("123456789", isClient: true);
         var s = new Spake2("123456789", isClient: false);
-        var key1 = c.Finish(s.Start()); var key2 = s.Finish(c.Start());
-        Assert.Equal(key1.Key, key2.Key);
-        Assert.Equal(32, key1.Key.Length);
+        var r1 = c.Finish(s.Start()); var r2 = s.Finish(c.Start());
+        Assert.True(c.VerifyPeerConfirmation(r2.ConfirmationTag, out var key1));
+        Assert.True(s.VerifyPeerConfirmation(r1.ConfirmationTag, out var key2));
+        Assert.Equal(key1, key2);
+        Assert.Equal(32, key1.Length);
     }
 
     [Fact]
-    public void Matching_code_confirmation_tags_verify_both_ways()
+    public void Confirmation_tags_differ_per_role()
     {
         var c = new Spake2("000000042", isClient: true);
         var s = new Spake2("000000042", isClient: false);
         var rc = c.Finish(s.Start()); var rs = s.Finish(c.Start());
         Assert.NotEqual(rc.ConfirmationTag, rs.ConfirmationTag); // cA != cB
-        Assert.True(c.VerifyPeerConfirmation(rs.ConfirmationTag));
-        Assert.True(s.VerifyPeerConfirmation(rc.ConfirmationTag));
     }
 
     [Fact]
-    public void Wrong_code_yields_different_key()
+    public void Wrong_code_yields_no_key_on_either_side()
     {
         var c = new Spake2("123456789", isClient: true);
         var s = new Spake2("123456780", isClient: false);
         var rc = c.Finish(s.Start()); var rs = s.Finish(c.Start());
-        Assert.NotEqual(rc.Key, rs.Key);
-        Assert.False(c.VerifyPeerConfirmation(rs.ConfirmationTag));
-        Assert.False(s.VerifyPeerConfirmation(rc.ConfirmationTag));
+        Assert.False(c.VerifyPeerConfirmation(rs.ConfirmationTag, out var kc));
+        Assert.False(s.VerifyPeerConfirmation(rc.ConfirmationTag, out var ks));
+        Assert.Empty(kc);
+        Assert.Empty(ks);
     }
 
     [Fact]
@@ -44,7 +45,56 @@ public class Spake2Tests
         var a = new Spake2("123456789", isClient: true);
         var b = new Spake2("123456789", isClient: true);
         var ra = a.Finish(b.Start()); var rb = b.Finish(a.Start());
-        Assert.NotEqual(ra.Key, rb.Key);
+        Assert.False(a.VerifyPeerConfirmation(rb.ConfirmationTag, out _));
+        Assert.False(b.VerifyPeerConfirmation(ra.ConfirmationTag, out _));
+    }
+
+    [Fact]
+    public void Finish_result_exposes_no_key()
+    {
+        // The only public member of the Finish result is the confirmation tag.
+        var props = typeof(SpakeResult).GetProperties().Select(p => p.Name).ToArray();
+        Assert.Equal(new[] { nameof(SpakeResult.ConfirmationTag) }, props);
+    }
+
+    [Fact]
+    public void Wrong_tag_is_terminal_and_blocks_key_release()
+    {
+        var c = new Spake2("123456789", isClient: true);
+        var s = new Spake2("123456789", isClient: false);
+        c.Finish(s.Start());
+        var rs = s.Finish(c.Start());
+
+        var forged = (byte[])rs.ConfirmationTag.Clone();
+        forged[0] ^= 1;
+        Assert.False(c.VerifyPeerConfirmation(forged, out var key));
+        Assert.Empty(key);
+        // Even the genuine tag cannot release the key after a failure.
+        Assert.Throws<InvalidOperationException>(() => c.VerifyPeerConfirmation(rs.ConfirmationTag, out _));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(16)]
+    [InlineData(33)]
+    public void Wrong_length_tag_blocks_key_release(int len)
+    {
+        var c = new Spake2("123456789", isClient: true);
+        var s = new Spake2("123456789", isClient: false);
+        c.Finish(s.Start()); s.Finish(c.Start());
+        Assert.False(c.VerifyPeerConfirmation(new byte[len], out var key));
+        Assert.Empty(key);
+    }
+
+    [Fact]
+    public void Key_is_released_only_once()
+    {
+        var c = new Spake2("123456789", isClient: true);
+        var s = new Spake2("123456789", isClient: false);
+        c.Finish(s.Start());
+        var rs = s.Finish(c.Start());
+        Assert.True(c.VerifyPeerConfirmation(rs.ConfirmationTag, out _));
+        Assert.Throws<InvalidOperationException>(() => c.VerifyPeerConfirmation(rs.ConfirmationTag, out _));
     }
 
     [Fact]
@@ -108,7 +158,7 @@ public class Spake2Tests
     public void Verify_before_finish_throws()
     {
         var c = new Spake2("123456789", isClient: true);
-        Assert.Throws<InvalidOperationException>(() => c.VerifyPeerConfirmation(new byte[32]));
+        Assert.Throws<InvalidOperationException>(() => c.VerifyPeerConfirmation(new byte[32], out _));
     }
 
     // RFC 9382 Appendix B, first vector: SPAKE2-P256-SHA256-HKDF-HMAC,
@@ -155,8 +205,14 @@ public class Spake2Tests
         Assert.Equal(Convert.FromHexString(RfcVector.Ke), b.Ke);
         Assert.Equal(Convert.FromHexString(RfcVector.AConf), ra.ConfirmationTag);
         Assert.Equal(Convert.FromHexString(RfcVector.BConf), rb.ConfirmationTag);
-        Assert.True(a.VerifyPeerConfirmation(rb.ConfirmationTag));
-        Assert.True(b.VerifyPeerConfirmation(ra.ConfirmationTag));
-        Assert.Equal(ra.Key, rb.Key);
+        Assert.True(a.VerifyPeerConfirmation(rb.ConfirmationTag, out var keyA));
+        Assert.True(b.VerifyPeerConfirmation(ra.ConfirmationTag, out var keyB));
+        Assert.Equal(32, keyA.Length);
+        Assert.Equal(keyA, keyB);
+        // Released key = HKDF-SHA256(Ke_rfc, salt = nil, info = "remote-support-v1"),
+        // computed independently here from the RFC's Ke.
+        var expected = HKDF.DeriveKey(HashAlgorithmName.SHA256, Convert.FromHexString(RfcVector.Ke),
+                                      32, salt: [], info: "remote-support-v1"u8.ToArray());
+        Assert.Equal(expected, keyA);
     }
 }
