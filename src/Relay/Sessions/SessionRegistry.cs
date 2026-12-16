@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
-using System.Text;
 using Shared;
 
 namespace Relay.Sessions;
@@ -27,7 +25,7 @@ public sealed class SessionRegistry : IDisposable
 
     /// <summary>Hex SHA-256 of the raw UTF-8 code; the only identity the relay keeps.</summary>
     public static string Hash(string code)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
+        => SessionCode.HashForRouting(code);
 
     public string Create(TimeSpan ttl)
     {
@@ -43,15 +41,27 @@ public sealed class SessionRegistry : IDisposable
     public JoinResult TryJoin(string code, Guid connectionId)
     {
         if (!SessionCode.IsValidFormat(code)) return JoinResult.NotFound;
-        return _sessions.TryGetValue(Hash(code), out var s)
+        return TryJoinByHash(Hash(code), connectionId);
+    }
+
+    /// <summary>Joins by routing hash (what the relay receives in Hello); the raw code is never needed.</summary>
+    public JoinResult TryJoinByHash(string hash, Guid connectionId)
+        => hash is not null && _sessions.TryGetValue(hash, out var s)
             ? s.TryPair(connectionId, _time.GetUtcNow())
             : JoinResult.NotFound;
-    }
+
+    public bool ContainsByHash(string hash) => hash is not null && _sessions.ContainsKey(hash);
 
     public void Remove(string code)
     {
         if (code is null) return;
-        _sessions.TryRemove(Hash(code), out _);
+        RemoveByHash(Hash(code));
+    }
+
+    public void RemoveByHash(string hash)
+    {
+        if (hash is null) return;
+        _sessions.TryRemove(hash, out _);
     }
 
     /// <summary>Drops unjoined sessions whose TTL has elapsed. Paired sessions are removed explicitly via Remove.</summary>

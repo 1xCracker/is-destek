@@ -92,3 +92,21 @@ public class SessionRegistryTests
         Assert.Equal(31, results.Count(r => r == JoinResult.AlreadyUsed));
     }
 }
+
+public class SessionRegistryHashTests
+{
+    [Fact]
+    public void TryJoinByHash_pairs_once_then_rejects()
+    {
+        using var reg = new SessionRegistry(TimeProvider.System);
+        var code = reg.Create(TimeSpan.FromMinutes(5));
+        var hash = SessionCode.HashForRouting(code);
+        Assert.Equal(SessionRegistry.Hash(code), hash);
+        Assert.True(reg.ContainsByHash(hash));
+        Assert.Equal(JoinResult.Paired, reg.TryJoinByHash(hash, Guid.NewGuid()));
+        Assert.Equal(JoinResult.AlreadyUsed, reg.TryJoinByHash(hash, Guid.NewGuid()));
+        reg.RemoveByHash(hash);
+        Assert.False(reg.ContainsByHash(hash));
+        Assert.Equal(JoinResult.NotFound, reg.TryJoinByHash(hash, Guid.NewGuid()));
+    }
+}
