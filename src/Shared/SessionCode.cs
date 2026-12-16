@@ -35,8 +35,12 @@ public static class SessionCode
 
     /// <summary>Groups of 4 separated by hyphens, e.g. 1234-5678-9012.</summary>
     public static string FormatForDisplay(string code)
-        => string.Join('-', Enumerable.Range(0, (code.Length + 3) / 4)
-            .Select(i => code.Substring(i * 4, Math.Min(4, code.Length - i * 4))));
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        if (!IsValidFormat(code))
+            throw new ArgumentException("Session code must be exactly 12 ASCII digits.", nameof(code));
+        return $"{code[..4]}-{code.Substring(4, 4)}-{code[8..]}";
+    }
 
     /// <summary>Strips hyphens and spaces; callers must still check IsValidFormat.</summary>
     public static string Normalize(string input)

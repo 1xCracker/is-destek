@@ -77,4 +77,16 @@ public class SessionCodeTests
         Assert.False(SessionCode.IsValidRoutingHash(new string('a', 63)));
         Assert.True(SessionCode.IsValidRoutingHash(new string('a', 64)));
     }
+
+    [Fact]
+    public void FormatForDisplay_throws_on_nine_digits()
+        => Assert.Throws<ArgumentException>(() => SessionCode.FormatForDisplay("123456789"));
+
+    [Fact]
+    public void FormatForDisplay_throws_on_null()
+        => Assert.Throws<ArgumentNullException>(() => SessionCode.FormatForDisplay(null!));
+
+    [Fact]
+    public void FormatForDisplay_throws_on_non_ascii_digits()
+        => Assert.Throws<ArgumentException>(() => SessionCode.FormatForDisplay("１２３４５６７８９０１２"));
 }
