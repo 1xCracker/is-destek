@@ -13,4 +13,9 @@
   <data name="ErrorCodeUsed" xml:space="preserve"><value>Bu kod daha önce kullanılmış.</value></data>
   <data name="ErrorCodeExpired" xml:space="preserve"><value>Kodun süresi dolmuş.</value></data>
   <data name="ErrorNetwork" xml:space="preserve"><value>Ağ bağlantısı kesildi.</value></data>
+  <data name="ConsentTitle" xml:space="preserve"><value>Uzaktan destek isteği</value></data>
+  <data name="ConsentShareScreen" xml:space="preserve"><value>Ekranımı paylaş (yalnızca görüntü)</value></data>
+  <data name="ConsentAllowControl" xml:space="preserve"><value>Fare ve klavyemin kontrolüne izin ver</value></data>
+  <data name="ConsentAllow" xml:space="preserve"><value>Seçilenlere izin ver</value></data>
+  <data name="ConsentDeny" xml:space="preserve"><value>Reddet</value></data>
 </root>

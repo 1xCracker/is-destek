@@ -20,4 +20,9 @@ public static class Strings
     public static string ErrorCodeUsed => Get(nameof(ErrorCodeUsed));
     public static string ErrorCodeExpired => Get(nameof(ErrorCodeExpired));
     public static string ErrorNetwork => Get(nameof(ErrorNetwork));
+    public static string ConsentTitle => Get(nameof(ConsentTitle));
+    public static string ConsentShareScreen => Get(nameof(ConsentShareScreen));
+    public static string ConsentAllowControl => Get(nameof(ConsentAllowControl));
+    public static string ConsentAllow => Get(nameof(ConsentAllow));
+    public static string ConsentDeny => Get(nameof(ConsentDeny));
 }

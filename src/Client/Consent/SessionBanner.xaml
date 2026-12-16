@@ -1,0 +1,13 @@
+<Window x:Class="Client.Consent.SessionBanner"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="False"
+        Topmost="True" ShowInTaskbar="True" ShowActivated="False"
+        Height="44" Background="#C62828">
+    <DockPanel Margin="12,0" VerticalAlignment="Center">
+        <Button x:Name="DisconnectButton" DockPanel.Dock="Right" MinWidth="140" Padding="10,4"
+                Click="OnDisconnect"/>
+        <TextBlock x:Name="AccessText" Foreground="White" FontSize="15" FontWeight="SemiBold"
+                   VerticalAlignment="Center" Margin="0,0,12,0"/>
+    </DockPanel>
+</Window>
