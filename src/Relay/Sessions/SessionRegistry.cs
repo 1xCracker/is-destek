@@ -9,6 +9,9 @@ public sealed class SessionRegistry : IDisposable
 {
     public static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);
 
+    /// <summary>Expired entries linger this long so late joiners get Expired rather than NotFound.</summary>
+    public static readonly TimeSpan ExpiredRetention = TimeSpan.FromMinutes(1);
+
     private readonly ConcurrentDictionary<string, PendingSession> _sessions = new();
     private readonly TimeProvider _time;
     private readonly ITimer _sweeper;
@@ -56,7 +59,7 @@ public sealed class SessionRegistry : IDisposable
     {
         var now = _time.GetUtcNow();
         foreach (var (key, s) in _sessions)
-            if (s.JoinerConnectionId is null && s.IsExpired(now))
+            if (s.JoinerConnectionId is null && s.IsExpired(now - ExpiredRetention))
                 _sessions.TryRemove(key, out _);
     }
 

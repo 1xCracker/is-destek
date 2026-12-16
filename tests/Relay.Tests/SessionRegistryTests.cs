@@ -66,7 +66,7 @@ public class SessionRegistryTests
         var time = new FakeTimeProvider();
         using var reg = new SessionRegistry(time);
         var code = reg.Create(TimeSpan.FromMinutes(5));
-        time.Advance(TimeSpan.FromMinutes(5) + SessionRegistry.SweepInterval);
+        time.Advance(TimeSpan.FromMinutes(5) + SessionRegistry.ExpiredRetention + SessionRegistry.SweepInterval);
         Assert.Equal(0, reg.Count);
         Assert.Equal(JoinResult.NotFound, reg.TryJoin(code, Guid.NewGuid()));
     }
