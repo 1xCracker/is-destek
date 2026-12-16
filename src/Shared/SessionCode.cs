@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Shared;
 
@@ -40,4 +41,27 @@ public static class SessionCode
     /// <summary>Strips hyphens and spaces; callers must still check IsValidFormat.</summary>
     public static string Normalize(string input)
         => input is null ? string.Empty : new string(input.Where(c => c != '-' && c != ' ').ToArray());
+
+    /// <summary>
+    /// The only form of the code the relay ever sees: lowercase hex of Argon2id(UTF-8 of the normalized
+    /// 12-digit code, salt label "remote-support-v1-route", 32 bytes) = 64 chars. Costly (~260 ms): clients
+    /// compute it; the relay never does. Throws ArgumentException unless the normalized code is 12 digits.
+    /// </summary>
+    public static string HashForRouting(string code)
+    {
+        var normalized = Normalize(code);
+        if (!IsValidFormat(normalized))
+            throw new ArgumentException("Session code must be 12 digits.", nameof(code));
+        var hash = KeyDerivation.Argon2id(Encoding.UTF8.GetBytes(normalized), "remote-support-v1-route", 32);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    /// <summary>Exactly 64 lowercase hex characters.</summary>
+    public static bool IsValidRoutingHash(string? hash)
+    {
+        if (hash is null || hash.Length != 64) return false;
+        foreach (var c in hash)
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        return true;
+    }
 }

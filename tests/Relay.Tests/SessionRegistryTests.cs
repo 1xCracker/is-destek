@@ -40,7 +40,7 @@ public class SessionRegistryTests
     public void Unknown_code_is_not_found()
     {
         using var reg = new SessionRegistry(TimeProvider.System);
-        Assert.Equal(JoinResult.NotFound, reg.TryJoin("000000000", Guid.NewGuid()));
+        Assert.Equal(JoinResult.NotFound, reg.TryJoin("000000000000", Guid.NewGuid()));
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public class SessionRegistryTests
         using var reg = new SessionRegistry(TimeProvider.System);
         var code = reg.Create(TimeSpan.FromMinutes(5));
         Assert.DoesNotContain(code, reg.KeysForTesting);
-        Assert.Contains(SessionRegistry.Hash(code), reg.KeysForTesting);
+        Assert.Contains(RouteHash.Of(code), reg.KeysForTesting);
         Assert.All(reg.KeysForTesting, k => Assert.Equal(64, k.Length));
     }
 
@@ -100,8 +100,8 @@ public class SessionRegistryHashTests
     {
         using var reg = new SessionRegistry(TimeProvider.System);
         var code = reg.Create(TimeSpan.FromMinutes(5));
-        var hash = SessionCode.HashForRouting(code);
-        Assert.Equal(SessionRegistry.Hash(code), hash);
+        var hash = SessionRegistry.Hash(code);
+        Assert.Equal(SessionCode.HashForRouting(code), hash);
         Assert.True(reg.ContainsByHash(hash));
         Assert.Equal(JoinResult.Paired, reg.TryJoinByHash(hash, Guid.NewGuid()));
         Assert.Equal(JoinResult.AlreadyUsed, reg.TryJoinByHash(hash, Guid.NewGuid()));

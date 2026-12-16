@@ -37,14 +37,23 @@ public class RelayWebSocketTests : IClassFixture<RelayWebSocketTests.Factory>
 
     private static string NewCode() => SessionCode.Generate();
 
+    /// <summary>A real host waits for its registration before showing the code; tests do the same.</summary>
+    public static async Task WaitRegisteredAsync(Factory f, string code)
+    {
+        var reg = f.Services.GetRequiredService<SessionRegistry>();
+        var hash = RouteHash.Of(code);
+        for (var i = 0; i < 500 && !reg.ContainsByHash(hash); i++) await Task.Delay(10);
+    }
+
     private async Task<WebSocket> ConnectAsync(string code, bool host = false, bool sendHello = true)
     {
         var client = _factory.Server.CreateWebSocketClient();
         var ws = await client.ConnectAsync(new Uri(_factory.Server.BaseAddress, "/ws"), CancellationToken.None);
         if (sendHello)
         {
-            var hello = new Envelope(host ? MessageType.Create : MessageType.Hello, "", Encoding.ASCII.GetBytes(SessionCode.HashForRouting(code)));
+            var hello = new Envelope(host ? MessageType.Create : MessageType.Hello, "", Encoding.ASCII.GetBytes(RouteHash.Of(code)));
             await ws.SendAsync(hello.Serialize(), WebSocketMessageType.Binary, true, CancellationToken.None);
+            if (host) await WaitRegisteredAsync(_factory, code);
         }
         return ws;
     }
@@ -105,7 +114,7 @@ public class RelayWebSocketTests : IClassFixture<RelayWebSocketTests.Factory>
     [Fact]
     public async Task Unknown_code_gets_error()
     {
-        using var a = await ConnectAsync("123456789");
+        using var a = await ConnectAsync("123456789012");
         Assert.Equal(MessageType.Error, (await ReceiveAsync(a)).Type);
     }
 
@@ -120,11 +129,11 @@ public class RelayWebSocketTests : IClassFixture<RelayWebSocketTests.Factory>
         await ReceiveAsync(b);
         using var c = await ConnectAsync(code);
         await ReceiveAsync(c);
-        using var d = await ConnectAsync("123456789");
+        using var d = await ConnectAsync("123456789012");
         await ReceiveAsync(d);
 
         Assert.DoesNotContain(_factory.Logs.Lines, l => l.Contains(code));
-        Assert.DoesNotContain(_factory.Logs.Lines, l => l.Contains(SessionCode.HashForRouting(code)));
+        Assert.DoesNotContain(_factory.Logs.Lines, l => l.Contains(RouteHash.Of(code)));
     }
 
     [Fact]
@@ -160,9 +169,10 @@ public class RelayCreateTests : IClassFixture<RelayWebSocketTests.Factory>
     {
         var ws = await _factory.Server.CreateWebSocketClient()
             .ConnectAsync(new Uri(_factory.Server.BaseAddress, "/ws"), CancellationToken.None);
-        var payload = Encoding.ASCII.GetBytes(SessionCode.HashForRouting(code)).Concat(extra ?? []).ToArray();
+        var payload = Encoding.ASCII.GetBytes(RouteHash.Of(code)).Concat(extra ?? []).ToArray();
         var bytes = new Envelope(type, "", payload).Serialize();
         await ws.SendAsync(bytes, WebSocketMessageType.Binary, true, CancellationToken.None);
+        if (type == MessageType.Create) await RelayWebSocketTests.WaitRegisteredAsync(_factory, code);
         return (ws, new List<byte[]> { bytes });
     }
 
@@ -182,7 +192,7 @@ public class RelayCreateTests : IClassFixture<RelayWebSocketTests.Factory>
         Assert.Equal(MessageType.Joined, (await RecvAsync(host)).Type);
         Assert.Equal(MessageType.Joined, (await RecvAsync(joiner)).Type);
         var reg = _factory.Services.GetRequiredService<SessionRegistry>();
-        Assert.True(reg.ContainsByHash(SessionCode.HashForRouting(code)));
+        Assert.True(reg.ContainsByHash(RouteHash.Of(code)));
     }
 
     [Fact]

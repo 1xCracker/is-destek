@@ -46,4 +46,35 @@ public class SessionCodeTests
         Assert.Equal("123456789012", n);
         Assert.True(SessionCode.IsValidFormat(n));
     }
+
+    [Fact]
+    public void HashForRouting_is_deterministic_64_lower_hex_and_differs_per_code()
+    {
+        var a1 = SessionCode.HashForRouting("123456789012");
+        var a2 = SessionCode.HashForRouting("1234-5678-9012"); // normalized to the same code
+        var b = SessionCode.HashForRouting("123456789013");
+        Assert.Equal(a1, a2);
+        Assert.NotEqual(a1, b);
+        Assert.True(SessionCode.IsValidRoutingHash(a1));
+    }
+
+    [Fact]
+    public void HashForRouting_rejects_nine_digit_code_with_ArgumentException()
+    {
+        Assert.Throws<ArgumentException>(() => SessionCode.HashForRouting("123456789"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("ABC")]
+    public void IsValidRoutingHash_rejects_bad_input(string? h) => Assert.False(SessionCode.IsValidRoutingHash(h));
+
+    [Fact]
+    public void IsValidRoutingHash_rejects_uppercase_and_wrong_length()
+    {
+        Assert.False(SessionCode.IsValidRoutingHash(new string('A', 64)));
+        Assert.False(SessionCode.IsValidRoutingHash(new string('a', 63)));
+        Assert.True(SessionCode.IsValidRoutingHash(new string('a', 64)));
+    }
 }
