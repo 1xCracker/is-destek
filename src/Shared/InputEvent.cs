@@ -11,6 +11,7 @@ public enum InputKind : byte { MouseMove = 0, MouseButton = 1, Wheel = 2, Key = 
 ///   [5..8]   Y      (int32)  normalized [0,65535] across the selected monitor
 ///   [9..12]  Button (int32)  MouseButton: 0=left 1=right 2=middle; Wheel: signed delta (120 = one notch)
 ///   [13..16] KeyCode(int32)  Key: Windows virtual-key code; Text: UTF-16 code unit
+///   (Text: lone surrogates are not validated; Key: Button==1 marks an extended key such as numpad Enter)
 ///   [17]     Down   (byte)   0 or 1 (MouseButton/Key); ignored for other kinds
 /// </summary>
 public sealed record InputEvent(InputKind Kind, int X, int Y, int Button, int KeyCode, bool Down)

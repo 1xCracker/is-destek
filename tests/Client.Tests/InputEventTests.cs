@@ -71,7 +71,7 @@ public class InputEventTests
     public void Inject_DoesNothingWhenControlNotAllowed()
     {
         int calls = 0;
-        var inj = new InputInjector(_ => { calls++; return 1; });
+        var inj = new InputInjector(_ => { calls++; return (1, 0); });
         var ev = new InputEvent(InputKind.Key, 0, 0, 0, 0x41, true);
         Assert.False(inj.Inject(ev, new Rectangle(0, 0, 100, 100), controlAllowed: false));
         Assert.Equal(InjectionResult.NotAllowed, inj.TryInject(ev, new Rectangle(0, 0, 100, 100), false));
@@ -82,7 +82,7 @@ public class InputEventTests
     public void Inject_SendsWhenAllowed()
     {
         int calls = 0;
-        var inj = new InputInjector(i => { calls++; return i.Length; });
+        var inj = new InputInjector(i => { calls++; return (i.Length, 0); });
         var ev = new InputEvent(InputKind.Text, 0, 0, 0, 'a', true);
         Assert.True(inj.Inject(ev, new Rectangle(0, 0, 100, 100), true));
         Assert.Equal(1, calls);
@@ -91,12 +91,13 @@ public class InputEventTests
     [Fact]
     public void Inject_SendInputZero_RaisesInjectionBlockedAndDoesNotThrow()
     {
-        var inj = new InputInjector(_ => 0);
-        InputEvent? seen = null;
+        var inj = new InputInjector(_ => (0, 5));
+        InjectionBlockedInfo? seen = null;
         inj.InjectionBlocked += e => seen = e;
         var ev = new InputEvent(InputKind.MouseButton, 0, 0, 0, 0, true);
         Assert.Equal(InjectionResult.Blocked, inj.TryInject(ev, new Rectangle(0, 0, 100, 100), true));
-        Assert.Equal(ev, seen);
+        Assert.Equal(ev, seen!.Event);
+        Assert.Equal(5, seen.LastError);
     }
 
     [Fact]
@@ -109,5 +110,44 @@ public class InputEventTests
         Assert.Equal(0x4u, inputs[0].u.ki.dwFlags);
         Assert.Equal(0x6u, inputs[1].u.ki.dwFlags);
         Assert.Equal(40, System.Runtime.InteropServices.Marshal.SizeOf<InputInjector.NativeInput>());
+    }
+
+    [Fact]
+    public void Inject_InvalidEvent_IsRejectedNotInjected()
+    {
+        int calls = 0;
+        var inj = new InputInjector(_ => { calls++; return (1, 0); });
+        var bad = new InputEvent(InputKind.Key, 0, 0, 0, 0, true);
+        Assert.Equal(InjectionResult.Rejected, inj.TryInject(bad, new Rectangle(0, 0, 10, 10), true));
+        Assert.False(inj.Inject(bad, new Rectangle(0, 0, 10, 10), true));
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public void Inject_ThrowingHandlerDoesNotPropagate()
+    {
+        var inj = new InputInjector(_ => (0, 1));
+        inj.InjectionBlocked += _ => throw new InvalidOperationException();
+        var ev = new InputEvent(InputKind.MouseButton, 0, 0, 0, 0, true);
+        Assert.Equal(InjectionResult.Blocked, inj.TryInject(ev, new Rectangle(0, 0, 10, 10), true));
+    }
+
+    [Theory]
+    [InlineData(0x25, 0, true)]  // left arrow
+    [InlineData(0x24, 0, true)]  // home
+    [InlineData(0x2E, 0, true)]  // delete
+    [InlineData(0xA3, 0, true)]  // right ctrl
+    [InlineData(0xA5, 0, true)]  // right alt
+    [InlineData(0x0D, 1, true)]  // numpad enter
+    [InlineData(0x0D, 0, false)] // main enter
+    [InlineData(0x41, 0, false)] // A
+    public void Build_ExtendedKeyFlag(int vk, int button, bool extended)
+    {
+        foreach (var down in new[] { true, false })
+        {
+            var i = InputInjector.Build(new InputEvent(InputKind.Key, 0, 0, button, vk, down), new Rectangle(0, 0, 10, 10));
+            Assert.Equal(extended, (i[0].u.ki.dwFlags & 0x1) != 0);
+            Assert.Equal(!down, (i[0].u.ki.dwFlags & 0x2) != 0);
+        }
     }
 }

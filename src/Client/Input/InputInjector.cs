@@ -4,7 +4,10 @@ using Shared;
 
 namespace Client.Input;
 
-public enum InjectionResult { Injected, NotAllowed, Blocked }
+public enum InjectionResult { Injected, NotAllowed, Blocked, Rejected }
+
+/// <summary>Details of a blocked injection; LastError is the Win32 error right after SendInput returned 0.</summary>
+public sealed record InjectionBlockedInfo(InputEvent Event, int LastError);
 
 /// <summary>
 /// Injects remote input via SendInput. Refuses unless the caller explicitly passes
@@ -14,12 +17,12 @@ public enum InjectionResult { Injected, NotAllowed, Blocked }
 /// </summary>
 public sealed class InputInjector
 {
-    private readonly Func<NativeInput[], int> _send;
+    private readonly Func<NativeInput[], (int Sent, int Error)> _send;
 
     public InputInjector() : this(Native.Send) { }
-    internal InputInjector(Func<NativeInput[], int> send) => _send = send;
+    internal InputInjector(Func<NativeInput[], (int Sent, int Error)> send) => _send = send;
 
-    public event Action<InputEvent>? InjectionBlocked;
+    public event Action<InjectionBlockedInfo>? InjectionBlocked;
 
     /// <summary>Maps normalized [0,65535] coordinates onto the monitor, in virtual-screen pixels.</summary>
     public static Point ToScreen(InputEvent e, Rectangle monitor)
@@ -39,10 +42,13 @@ public sealed class InputInjector
         if (!controlAllowed) return InjectionResult.NotAllowed;
         ArgumentNullException.ThrowIfNull(e);
         var inputs = Build(e, monitorBounds);
-        if (inputs.Length == 0) return InjectionResult.Injected;
-        if (_send(inputs) == 0)
+        if (inputs.Length == 0) return InjectionResult.Rejected;
+        var (sent, err) = _send(inputs);
+        if (sent == 0)
         {
-            InjectionBlocked?.Invoke(e);
+            try { InjectionBlocked?.Invoke(new InjectionBlockedInfo(e, err)); }
+            catch { // a faulty handler must never break injection; nothing is logged (no key/screen content)
+            }
             return InjectionResult.Blocked;
         }
         return InjectionResult.Injected;
@@ -76,7 +82,7 @@ public sealed class InputInjector
                 return [Mouse(0, 0, unchecked((uint)e.Button), MOUSEEVENTF_WHEEL)];
             case InputKind.Key:
                 if (e.KeyCode is < 1 or > 254) return [];
-                return [Key((ushort)e.KeyCode, 0, e.Down ? 0 : KEYEVENTF_KEYUP)];
+                return [Key((ushort)e.KeyCode, 0, (e.Down ? 0 : KEYEVENTF_KEYUP) | (IsExtended(e) ? KEYEVENTF_EXTENDEDKEY : 0))];
             case InputKind.Text:
                 if (e.KeyCode is < 1 or > 0xFFFF) return [];
                 return
@@ -105,14 +111,26 @@ public sealed class InputInjector
         MOUSEEVENTF_RIGHTDOWN = 0x8, MOUSEEVENTF_RIGHTUP = 0x10, MOUSEEVENTF_MIDDLEDOWN = 0x20,
         MOUSEEVENTF_MIDDLEUP = 0x40, MOUSEEVENTF_WHEEL = 0x800, MOUSEEVENTF_VIRTUALDESK = 0x4000,
         MOUSEEVENTF_ABSOLUTE = 0x8000;
-    private const uint KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4;
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x1, KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4;
+
+    // Extended keys by VK; numpad Enter shares VK_RETURN, so Key events with Button==1 mean "extended".
+    private static bool IsExtended(InputEvent e) => e.KeyCode switch
+    {
+        0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x2D or 0x2E => true,
+        0xA3 or 0xA5 or 0x6F or 0x90 or 0x2C => true,
+        0x0D => e.Button == 1,
+        _ => false
+    };
 
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
 
-    internal static class Native
+    private static class Native
     {
-        public static int Send(NativeInput[] inputs) =>
-            (int)SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
+        public static (int, int) Send(NativeInput[] inputs)
+        {
+            int n = (int)SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
+            return (n, n == 0 ? Marshal.GetLastWin32Error() : 0);
+        }
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint n, NativeInput[] inputs, int size);
