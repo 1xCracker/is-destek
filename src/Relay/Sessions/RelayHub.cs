@@ -13,6 +13,8 @@ namespace Relay.Sessions;
 public sealed class RelayHub
 {
     public const int MaxFrameBytes = 4 * 1024 * 1024;
+    public static readonly TimeSpan DefaultTtl = TimeSpan.FromSeconds(300);
+    public static readonly TimeSpan MaxTtl = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
 
     private sealed class Room
@@ -39,15 +41,28 @@ public sealed class RelayHub
         string? hash = null;
         Room? room = null;
         bool isHost = false;
+        var ttl = DefaultTtl;
         try
         {
             using (var helloCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 helloCts.CancelAfter(HelloTimeout);
                 var data = await ReceiveFrameAsync(ws, 1024, helloCts.Token);
-                Envelope? hello = null;
-                try { if (data is not null) hello = Envelope.Parse(data); } catch (FormatException) { }
-                var candidate = hello is { Type: MessageType.Hello } ? Encoding.ASCII.GetString(hello.Payload) : null;
+                Envelope? first = null;
+                try { if (data is not null) first = Envelope.Parse(data); } catch (FormatException) { }
+                string? candidate = null;
+                if (first is { Type: MessageType.Hello } && first.Payload.Length == 64)
+                    candidate = Encoding.ASCII.GetString(first.Payload);
+                else if (first is { Type: MessageType.Create } && first.Payload.Length is 64 or 68)
+                {
+                    candidate = Encoding.ASCII.GetString(first.Payload, 0, 64);
+                    isHost = true;
+                    if (first.Payload.Length == 68)
+                    {
+                        var secs = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(first.Payload.AsSpan(64));
+                        ttl = TimeSpan.FromSeconds(Math.Clamp(secs, 1u, (uint)MaxTtl.TotalSeconds));
+                    }
+                }
                 if (!SessionCode.IsValidRoutingHash(candidate))
                 {
                     await RejectAsync(ws, "InvalidHello", ct);
@@ -56,18 +71,18 @@ public sealed class RelayHub
                 hash = candidate!;
             }
 
-            var newRoom = new Room { Host = ws };
-            if (_rooms.TryAdd(hash, newRoom))
+            if (isHost)
             {
-                if (!_registry.ContainsByHash(hash))
+                var newRoom = new Room { Host = ws };
+                if (!_registry.RegisterByHash(hash, ttl, Guid.NewGuid()))
                 {
-                    _rooms.TryRemove(hash, out _);
-                    await RejectAsync(ws, nameof(JoinResult.NotFound), ct);
+                    await RejectAsync(ws, nameof(JoinResult.AlreadyUsed), ct);
+                    hash = null; // not the owner of an existing session
                     return;
                 }
+                _rooms[hash] = newRoom;
                 room = newRoom;
-                isHost = true;
-                _log.LogInformation("Host connected, awaiting peer");
+                _log.LogInformation("Host registered, awaiting peer");
             }
             else
             {

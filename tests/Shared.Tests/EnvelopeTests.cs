@@ -66,3 +66,18 @@ public class EnvelopeTests
     public void Serialize_throws_when_session_id_exceeds_255_bytes()
         => Assert.Throws<InvalidOperationException>(() => new Envelope(MessageType.Hello, new string('a', 256), Array.Empty<byte>()).Serialize());
 }
+
+public class MessageTypeValueTests
+{
+    [Fact]
+    public void Numeric_values_are_stable_and_Create_is_appended()
+    {
+        Assert.Equal(0, (int)MessageType.Hello);
+        Assert.Equal(1, (int)MessageType.Joined);
+        Assert.Equal(2, (int)MessageType.Spake);
+        Assert.Equal(3, (int)MessageType.Ciphertext);
+        Assert.Equal(4, (int)MessageType.Error);
+        Assert.Equal(5, (int)MessageType.Close);
+        Assert.Equal(6, (int)MessageType.Create);
+    }
+}

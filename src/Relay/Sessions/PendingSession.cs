@@ -16,6 +16,7 @@ public sealed class PendingSession
     public string Hash { get; }
     public DateTimeOffset ExpiresAt { get; }
     public Guid? JoinerConnectionId { get; private set; }
+    public Guid? HostConnectionId { get; init; }
 
     public bool IsExpired(DateTimeOffset now) => now >= ExpiresAt;
 

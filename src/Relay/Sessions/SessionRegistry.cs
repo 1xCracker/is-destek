@@ -52,6 +52,11 @@ public sealed class SessionRegistry : IDisposable
 
     public bool ContainsByHash(string hash) => hash is not null && _sessions.ContainsKey(hash);
 
+    /// <summary>Registers a client-generated session by routing hash. False if the hash already exists.</summary>
+    public bool RegisterByHash(string hash, TimeSpan ttl, Guid hostConnectionId)
+        => hash is not null
+           && _sessions.TryAdd(hash, new PendingSession(hash, _time.GetUtcNow() + ttl) { HostConnectionId = hostConnectionId });
+
     public void Remove(string code)
     {
         if (code is null) return;

@@ -7,5 +7,6 @@ public enum MessageType
     Spake,
     Ciphertext,
     Error,
-    Close
+    Close,
+    Create
 }
