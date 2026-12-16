@@ -40,7 +40,7 @@ public sealed class Spake2
     internal const string ProtocolLabel = "remote-support-v1";
     private static readonly byte[] KeyInfo = Encoding.ASCII.GetBytes(ProtocolLabel);
     private static readonly byte[] ProtocolAad = Encoding.ASCII.GetBytes(ProtocolLabel);
-    private static readonly byte[] PasswordDomain = Encoding.ASCII.GetBytes("remote-support-v1 SPAKE2 w");
+    private const string PasswordSaltLabel = "remote-support-v1-spake2";
     private static readonly byte[] ClientIdentity = Encoding.ASCII.GetBytes("client");
     private static readonly byte[] ServerIdentity = Encoding.ASCII.GetBytes("server");
 
@@ -61,7 +61,7 @@ public sealed class Spake2
 
     private enum State { Started, AwaitingConfirmation, Released, Failed }
 
-    /// <param name="password">The 9-digit session code.</param>
+    /// <param name="password">The 12-digit session code (display form with hyphens/spaces accepted).</param>
     /// <param name="isClient">True for party A (customer client), false for party B.</param>
     public Spake2(string password, bool isClient)
         : this(DeriveW(password), RandomScalar(), isClient, ClientIdentity, ServerIdentity, ProtocolAad)
@@ -217,15 +217,15 @@ public sealed class Spake2
         return ms.ToArray();
     }
 
-    // w = SHA-512(domain || code) mod n. 512 bits >= log2(n) + 64, per RFC 9382 section 3.2.
-    // No memory-hard function: the code is single-use with no stored verifier, so the only
-    // attack is one online guess per protocol run.
+    // w = Argon2id(UTF-8(code), "remote-support-v1-spake2", 40 bytes) mod n (Ruling 7).
+    // 320 bits = log2(n) + 64, per RFC 9382 section 3.2 (bias <= 2^-64).
     private static BigInteger DeriveW(string password)
     {
-        if (!SessionCode.IsValidFormat(password))
-            throw new ArgumentException("Password must be a 9-digit session code.", nameof(password));
-        byte[] input = [.. PasswordDomain, .. Encoding.ASCII.GetBytes(password)];
-        byte[] digest = SHA512.HashData(input);
+        string code = SessionCode.Normalize(password);
+        if (!SessionCode.IsValidFormat(code))
+            throw new ArgumentException($"Password must be a {SessionCode.Length}-digit session code.", nameof(password));
+        byte[] input = Encoding.UTF8.GetBytes(code);
+        byte[] digest = KeyDerivation.Argon2id(input, PasswordSaltLabel, 40);
         var w = new BigInteger(1, digest).Mod(Order);
         CryptographicOperations.ZeroMemory(input);
         CryptographicOperations.ZeroMemory(digest);

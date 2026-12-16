@@ -8,8 +8,8 @@ public class Spake2Tests
     [Fact]
     public void Client_and_server_derive_same_key_with_same_code()
     {
-        var c = new Spake2("123456789", isClient: true);
-        var s = new Spake2("123456789", isClient: false);
+        var c = new Spake2("123456789012", isClient: true);
+        var s = new Spake2("123456789012", isClient: false);
         var r1 = c.Finish(s.Start()); var r2 = s.Finish(c.Start());
         Assert.True(c.VerifyPeerConfirmation(r2.ConfirmationTag, out var key1));
         Assert.True(s.VerifyPeerConfirmation(r1.ConfirmationTag, out var key2));
@@ -17,11 +17,38 @@ public class Spake2Tests
         Assert.Equal(32, key1.Length);
     }
 
+    // (a) Same 12-digit code through the public Argon2id path -> same key.
+    // The support side types the display form; Normalize must make it equal.
+    [Fact]
+    public void Same_12_digit_code_via_public_path_agrees_including_display_form()
+    {
+        var code = SessionCode.Generate();
+        var c = new Spake2(code, isClient: true);
+        var s = new Spake2(SessionCode.FormatForDisplay(code), isClient: false);
+        var rc = c.Finish(s.Start()); var rs = s.Finish(c.Start());
+        Assert.True(c.VerifyPeerConfirmation(rs.ConfirmationTag, out var kc));
+        Assert.True(s.VerifyPeerConfirmation(rc.ConfirmationTag, out var ks));
+        Assert.Equal(kc, ks);
+    }
+
+    // (b) A different 12-digit code -> no agreement, no key.
+    [Fact]
+    public void Different_12_digit_code_via_public_path_does_not_agree()
+    {
+        var c = new Spake2("482915037264", isClient: true);
+        var s = new Spake2("482915037265", isClient: false);
+        var rc = c.Finish(s.Start()); var rs = s.Finish(c.Start());
+        Assert.False(c.VerifyPeerConfirmation(rs.ConfirmationTag, out var kc));
+        Assert.False(s.VerifyPeerConfirmation(rc.ConfirmationTag, out var ks));
+        Assert.Empty(kc);
+        Assert.Empty(ks);
+    }
+
     [Fact]
     public void Confirmation_tags_differ_per_role()
     {
-        var c = new Spake2("000000042", isClient: true);
-        var s = new Spake2("000000042", isClient: false);
+        var c = new Spake2("000000000042", isClient: true);
+        var s = new Spake2("000000000042", isClient: false);
         var rc = c.Finish(s.Start()); var rs = s.Finish(c.Start());
         Assert.NotEqual(rc.ConfirmationTag, rs.ConfirmationTag); // cA != cB
     }
@@ -29,8 +56,8 @@ public class Spake2Tests
     [Fact]
     public void Wrong_code_yields_no_key_on_either_side()
     {
-        var c = new Spake2("123456789", isClient: true);
-        var s = new Spake2("123456780", isClient: false);
+        var c = new Spake2("123456789012", isClient: true);
+        var s = new Spake2("123456789013", isClient: false);
         var rc = c.Finish(s.Start()); var rs = s.Finish(c.Start());
         Assert.False(c.VerifyPeerConfirmation(rs.ConfirmationTag, out var kc));
         Assert.False(s.VerifyPeerConfirmation(rc.ConfirmationTag, out var ks));
@@ -42,8 +69,8 @@ public class Spake2Tests
     public void Two_clients_do_not_agree()
     {
         // Both sides using the same role (M) must not interoperate.
-        var a = new Spake2("123456789", isClient: true);
-        var b = new Spake2("123456789", isClient: true);
+        var a = new Spake2("123456789012", isClient: true);
+        var b = new Spake2("123456789012", isClient: true);
         var ra = a.Finish(b.Start()); var rb = b.Finish(a.Start());
         Assert.False(a.VerifyPeerConfirmation(rb.ConfirmationTag, out _));
         Assert.False(b.VerifyPeerConfirmation(ra.ConfirmationTag, out _));
@@ -60,8 +87,8 @@ public class Spake2Tests
     [Fact]
     public void Wrong_tag_is_terminal_and_blocks_key_release()
     {
-        var c = new Spake2("123456789", isClient: true);
-        var s = new Spake2("123456789", isClient: false);
+        var c = new Spake2("123456789012", isClient: true);
+        var s = new Spake2("123456789012", isClient: false);
         c.Finish(s.Start());
         var rs = s.Finish(c.Start());
 
@@ -79,8 +106,8 @@ public class Spake2Tests
     [InlineData(33)]
     public void Wrong_length_tag_blocks_key_release(int len)
     {
-        var c = new Spake2("123456789", isClient: true);
-        var s = new Spake2("123456789", isClient: false);
+        var c = new Spake2("123456789012", isClient: true);
+        var s = new Spake2("123456789012", isClient: false);
         c.Finish(s.Start()); s.Finish(c.Start());
         Assert.False(c.VerifyPeerConfirmation(new byte[len], out var key));
         Assert.Empty(key);
@@ -89,8 +116,8 @@ public class Spake2Tests
     [Fact]
     public void Key_is_released_only_once()
     {
-        var c = new Spake2("123456789", isClient: true);
-        var s = new Spake2("123456789", isClient: false);
+        var c = new Spake2("123456789012", isClient: true);
+        var s = new Spake2("123456789012", isClient: false);
         c.Finish(s.Start());
         var rs = s.Finish(c.Start());
         Assert.True(c.VerifyPeerConfirmation(rs.ConfirmationTag, out _));
@@ -100,15 +127,16 @@ public class Spake2Tests
     [Fact]
     public void Fresh_randomness_each_run()
     {
-        var a = new Spake2("123456789", isClient: true);
-        var b = new Spake2("123456789", isClient: true);
+        var a = new Spake2("123456789012", isClient: true);
+        var b = new Spake2("123456789012", isClient: true);
         Assert.NotEqual(a.Start(), b.Start());
     }
 
     [Theory]
-    [InlineData("12345678")]
-    [InlineData("1234567890")]
-    [InlineData("12345678a")]
+    [InlineData("123456789")]      // old 9-digit format
+    [InlineData("12345678901")]    // 11 digits
+    [InlineData("1234567890123")]  // 13 digits
+    [InlineData("12345678901a")]   // letter
     [InlineData("")]
     public void Invalid_code_format_rejected(string code)
         => Assert.Throws<ArgumentException>(() => new Spake2(code, isClient: true));
@@ -116,21 +144,21 @@ public class Spake2Tests
     [Fact]
     public void Peer_message_with_wrong_length_rejected()
     {
-        var c = new Spake2("123456789", isClient: true);
+        var c = new Spake2("123456789012", isClient: true);
         Assert.Throws<CryptographicException>(() => c.Finish(new byte[64]));
     }
 
     [Fact]
     public void Peer_message_compressed_encoding_rejected()
     {
-        var c = new Spake2("123456789", isClient: true);
+        var c = new Spake2("123456789012", isClient: true);
         Assert.Throws<CryptographicException>(() => c.Finish(Convert.FromHexString(RfcVector.M)));
     }
 
     [Fact]
     public void Peer_point_not_on_curve_rejected()
     {
-        var c = new Spake2("123456789", isClient: true);
+        var c = new Spake2("123456789012", isClient: true);
         var bad = Convert.FromHexString(RfcVector.PB);
         bad[^1] ^= 1; // y no longer satisfies the curve equation
         Assert.Throws<CryptographicException>(() => c.Finish(bad));
@@ -139,7 +167,7 @@ public class Spake2Tests
     [Fact]
     public void Peer_point_at_infinity_rejected()
     {
-        var c = new Spake2("123456789", isClient: true);
+        var c = new Spake2("123456789012", isClient: true);
         var inf = new byte[65]; inf[0] = 0x04;
         Assert.Throws<CryptographicException>(() => c.Finish(inf));
         Assert.Throws<CryptographicException>(() => c.Finish(new byte[] { 0x00 }));
@@ -148,8 +176,8 @@ public class Spake2Tests
     [Fact]
     public void Finish_twice_throws()
     {
-        var c = new Spake2("123456789", isClient: true);
-        var s = new Spake2("123456789", isClient: false);
+        var c = new Spake2("123456789012", isClient: true);
+        var s = new Spake2("123456789012", isClient: false);
         c.Finish(s.Start());
         Assert.Throws<InvalidOperationException>(() => c.Finish(s.Start()));
     }
@@ -157,7 +185,7 @@ public class Spake2Tests
     [Fact]
     public void Verify_before_finish_throws()
     {
-        var c = new Spake2("123456789", isClient: true);
+        var c = new Spake2("123456789012", isClient: true);
         Assert.Throws<InvalidOperationException>(() => c.VerifyPeerConfirmation(new byte[32], out _));
     }
 
