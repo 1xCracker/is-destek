@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
-using Shared;
 
 namespace Relay.Sessions;
 
+/// <summary>One-time session registry keyed by the client-computed Argon2id routing hash; the relay never sees or derives from the raw code.</summary>
 public sealed class SessionRegistry : IDisposable
 {
     public static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);
@@ -23,27 +23,6 @@ public sealed class SessionRegistry : IDisposable
     public int Count => _sessions.Count;
     public IReadOnlyCollection<string> KeysForTesting => _sessions.Keys.ToArray();
 
-    /// <summary>Hex SHA-256 of the raw UTF-8 code; the only identity the relay keeps.</summary>
-    public static string Hash(string code)
-        => SessionCode.HashForRouting(code);
-
-    public string Create(TimeSpan ttl)
-    {
-        while (true)
-        {
-            var code = SessionCode.Generate();
-            var hash = Hash(code);
-            if (_sessions.TryAdd(hash, new PendingSession(hash, _time.GetUtcNow() + ttl)))
-                return code;
-        }
-    }
-
-    public JoinResult TryJoin(string code, Guid connectionId)
-    {
-        if (!SessionCode.IsValidFormat(code)) return JoinResult.NotFound;
-        return TryJoinByHash(Hash(code), connectionId);
-    }
-
     /// <summary>Joins by routing hash (what the relay receives in Hello); the raw code is never needed.</summary>
     public JoinResult TryJoinByHash(string hash, Guid connectionId)
         => hash is not null && _sessions.TryGetValue(hash, out var s)
@@ -57,19 +36,13 @@ public sealed class SessionRegistry : IDisposable
         => hash is not null
            && _sessions.TryAdd(hash, new PendingSession(hash, _time.GetUtcNow() + ttl) { HostConnectionId = hostConnectionId });
 
-    public void Remove(string code)
-    {
-        if (code is null) return;
-        RemoveByHash(Hash(code));
-    }
-
     public void RemoveByHash(string hash)
     {
         if (hash is null) return;
         _sessions.TryRemove(hash, out _);
     }
 
-    /// <summary>Drops unjoined sessions whose TTL has elapsed. Paired sessions are removed explicitly via Remove.</summary>
+    /// <summary>Drops unjoined sessions whose TTL has elapsed. Paired sessions are removed explicitly via RemoveByHash.</summary>
     public void Sweep()
     {
         var now = _time.GetUtcNow();

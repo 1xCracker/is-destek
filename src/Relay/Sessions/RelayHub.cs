@@ -80,11 +80,13 @@ public sealed class RelayHub
                     hash = null; // not the owner of an existing session
                     return;
                 }
+                // Ack first, publish the room second: a joiner can only find the room (and pair) after the
+                // host has been told the code is live. SessionId empty (never echo the hash).
+                try { await SendAsync(newRoom, ws, new Envelope(MessageType.Created, "", []).Serialize(), ct); }
+                catch { _registry.RemoveByHash(hash); throw; }
                 _rooms[hash] = newRoom;
                 room = newRoom;
                 _log.LogInformation("Host registered, awaiting peer");
-                // Ack so the host knows the code is live before showing it. SessionId empty (never echo the hash).
-                await SendAsync(room, ws, new Envelope(MessageType.Created, "", []).Serialize(), ct);
             }
             else
             {

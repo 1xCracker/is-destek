@@ -2,7 +2,7 @@ namespace Relay.Sessions;
 
 public enum JoinResult { Paired, NotFound, Expired, AlreadyUsed }
 
-/// <summary>A session waiting for (or already holding) its joiner. Identified by SHA-256 of the code; never holds the raw code.</summary>
+/// <summary>A session waiting for (or already holding) its joiner. Identified by the client-computed Argon2id routing hash; never holds the raw code.</summary>
 public sealed class PendingSession
 {
     private readonly object _gate = new();

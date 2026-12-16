@@ -44,10 +44,10 @@ public class SessionRegistryTests
     }
 
     [Fact]
-    public void Malformed_code_is_not_found()
+    public void Malformed_hash_is_not_found()
     {
         using var reg = new SessionRegistry(TimeProvider.System);
-        Assert.Equal(JoinResult.NotFound, reg.TryJoin("abc", Guid.NewGuid()));
+        Assert.Equal(JoinResult.NotFound, reg.TryJoinByHash("abc", Guid.NewGuid()));
     }
 
     [Fact]
@@ -72,7 +72,7 @@ public class SessionRegistryTests
     }
 
     [Fact]
-    public void Registry_keys_are_sha256_hashes_not_raw_codes()
+    public void Registry_keys_are_argon2id_routing_hashes_not_raw_codes()
     {
         using var reg = new SessionRegistry(TimeProvider.System);
         var code = reg.Create(TimeSpan.FromMinutes(5));
@@ -100,8 +100,7 @@ public class SessionRegistryHashTests
     {
         using var reg = new SessionRegistry(TimeProvider.System);
         var code = reg.Create(TimeSpan.FromMinutes(5));
-        var hash = SessionRegistry.Hash(code);
-        Assert.Equal(SessionCode.HashForRouting(code), hash);
+        var hash = RouteHash.Of(code);
         Assert.True(reg.ContainsByHash(hash));
         Assert.Equal(JoinResult.Paired, reg.TryJoinByHash(hash, Guid.NewGuid()));
         Assert.Equal(JoinResult.AlreadyUsed, reg.TryJoinByHash(hash, Guid.NewGuid()));
