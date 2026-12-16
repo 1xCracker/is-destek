@@ -44,10 +44,14 @@ public sealed class ClientSession
         _consent = consent ?? throw new ArgumentNullException(nameof(consent));
         _injector = injector ?? throw new ArgumentNullException(nameof(injector));
         _frames = frames ?? throw new ArgumentNullException(nameof(frames));
+        // Any control true -> false transition (Revoke, RevokeAll, Close) releases held buttons and keys.
+        Access.Changed += () => { if (!Access.ControlAllowed) _injector.ReleaseAll(); };
     }
 
     /// <summary>What the customer allowed. Fresh per session; closed for good when the session ends.</summary>
     public AccessState Access { get; } = new();
+
+    internal InputInjector Injector => _injector;
 
     public ClientSessionState State => _state;
 
@@ -159,6 +163,7 @@ public sealed class ClientSession
         }
         finally
         {
+            _injector.ReleaseAll();
             Access.Close();
             try { linked.Cancel(); } catch (ObjectDisposedException) { }
             await ObserveAsync(receiveTask);
@@ -217,6 +222,8 @@ public sealed class ClientSession
     {
         // Ruling G: the single injection path; consent is read live, never cached.
         var result = _injector.TryInject(e, _frames.MonitorBounds, Access.ControlAllowed);
+        // Control may have been revoked while this event was being injected: release again.
+        if (!Access.ControlAllowed) _injector.ReleaseAll();
         try { InputProcessed?.Invoke(result); } catch { }
         if (result == InjectionResult.Blocked)
             await SendSecureAsync(transport, channel, ChannelMessageKind.InputBlocked, [], token);
@@ -282,7 +289,9 @@ public sealed class ClientSession
     /// <summary>First reason wins. Access is closed on every call, before anything else.</summary>
     private void End(SessionEndReason reason)
     {
+        _injector.ReleaseAll();   // release held input before access is closed
         Access.Close();
+        _injector.ReleaseAll();   // and anything a racing injection pressed meanwhile
         if (Interlocked.CompareExchange(ref _endSet, 2, 0) != 0) return;
         _endReason = reason;
         Volatile.Write(ref _endSet, 1);

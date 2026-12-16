@@ -22,6 +22,24 @@ public sealed class InputInjector
     public InputInjector() : this(Native.Send) { }
     internal InputInjector(Func<NativeInput[], (int Sent, int Error)> send) => _send = send;
 
+    // HeldState: updated only by successful injections, cleared by ReleaseAll.
+    private readonly object _heldGate = new();
+    private readonly HashSet<int> _heldButtons = new();
+    private readonly HashSet<(int Vk, bool Extended)> _heldKeys = new();
+
+    private void TrackHeld(InputEvent e)
+    {
+        if (e.Kind == InputKind.MouseButton)
+        {
+            if (e.Down) _heldButtons.Add(e.Button); else _heldButtons.Remove(e.Button);
+        }
+        else if (e.Kind == InputKind.Key)
+        {
+            var k = (e.KeyCode, IsExtended(e));
+            if (e.Down) _heldKeys.Add(k); else _heldKeys.Remove(k);
+        }
+    }
+
     public event Action<InjectionBlockedInfo>? InjectionBlocked;
 
     /// <summary>Maps normalized [0,65535] coordinates onto the monitor, in virtual-screen pixels.</summary>
@@ -37,13 +55,44 @@ public sealed class InputInjector
     public bool Inject(InputEvent e, Rectangle monitorBounds, bool controlAllowed)
         => TryInject(e, monitorBounds, controlAllowed) == InjectionResult.Injected;
 
+    /// <summary>Number of mouse buttons and keys currently held down by injected input.</summary>
+    internal int HeldCount { get { lock (_heldGate) return _heldButtons.Count + _heldKeys.Count; } }
+
+    /// <summary>
+    /// Sends the up event for every mouse button and key this injector pressed and has not released,
+    /// then forgets them. Not gated by consent: it only releases. Returns the number of up events sent.
+    /// Idempotent: a second call with nothing held sends nothing.
+    /// </summary>
+    public int ReleaseAll()
+    {
+        lock (_heldGate)
+        {
+            var ups = new List<NativeInput>();
+            foreach (int b in _heldButtons)
+                ups.AddRange(Build(new InputEvent(InputKind.MouseButton, 0, 0, b, 0, false), Rectangle.Empty));
+            foreach (var (vk, ext) in _heldKeys)
+                ups.AddRange(Build(new InputEvent(InputKind.Key, 0, 0, ext ? 1 : 0, vk, false), Rectangle.Empty));
+            _heldButtons.Clear();
+            _heldKeys.Clear();
+            if (ups.Count == 0) return 0;
+            // Nothing more can be done if this fails (secure desktop); the state is cleared regardless.
+            try { _send(ups.ToArray()); } catch { }
+            return ups.Count;
+        }
+    }
+
     public InjectionResult TryInject(InputEvent e, Rectangle monitorBounds, bool controlAllowed)
     {
         if (!controlAllowed) return InjectionResult.NotAllowed;
         ArgumentNullException.ThrowIfNull(e);
         var inputs = Build(e, monitorBounds);
         if (inputs.Length == 0) return InjectionResult.Rejected;
-        var (sent, err) = _send(inputs);
+        int sent, err;
+        lock (_heldGate)   // same gate as ReleaseAll: a press can never land after a release sweep
+        {
+            (sent, err) = _send(inputs);
+            if (sent > 0) TrackHeld(e);
+        }
         if (sent == 0)
         {
             try { InjectionBlocked?.Invoke(new InjectionBlockedInfo(e, err)); }

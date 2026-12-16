@@ -364,10 +364,75 @@ public class ClientSessionTests
         h.Session.Access.Revoke(AccessKind.Control);
         h.SendInput(KeyA);
         Assert.Equal(InjectionResult.NotAllowed, await h.NextProcessedAsync());
-        Assert.Single(h.Injected);
+        // One key-down was injected; the only other SendInput is the release on revoke.
+        lock (h.Injected)
+            Assert.Single(h.Injected.SelectMany(a => a), i => i.type == 1 && (i.u.ki.dwFlags & 0x2) == 0);
 
         h.Session.Disconnect();
         await h.FinishAsync();
+    }
+
+    private static readonly InputEvent LeftDown = new(InputKind.MouseButton, 0, 0, 0, 0, true);
+
+    private static (int MouseUps, int KeyUps) CountUps(Harness h)
+    {
+        lock (h.Injected)
+        {
+            var all = h.Injected.SelectMany(a => a).ToArray();
+            return (all.Count(i => i.type == 0 && i.u.mi.dwFlags == 0x4),
+                    all.Count(i => i.type == 1 && i.u.ki.wVk == 0x41 && (i.u.ki.dwFlags & 0x2) != 0));
+        }
+    }
+
+    private static async Task PressButtonAndKeyAsync(Harness h)
+    {
+        h.SendInput(LeftDown);
+        Assert.Equal(InjectionResult.Injected, await h.NextProcessedAsync());
+        h.SendInput(KeyA);
+        Assert.Equal(InjectionResult.Injected, await h.NextProcessedAsync());
+        Assert.Equal(2, h.Session.Injector.HeldCount);
+    }
+
+    [Fact]
+    public async Task Revoking_control_releases_held_button_and_key_once()
+    {
+        var h = new Harness();
+        await h.ActivateAsync(new ConsentDecision(true, true));
+        await PressButtonAndKeyAsync(h);
+
+        h.Session.Access.Revoke(AccessKind.Control);
+        Assert.Equal((1, 1), CountUps(h));
+        Assert.Equal(0, h.Session.Injector.HeldCount);
+
+        h.Session.Disconnect();
+        await h.FinishAsync();
+        Assert.Equal((1, 1), CountUps(h)); // no second release on End / finally
+    }
+
+    [Fact]
+    public async Task Disconnect_releases_held_button_and_key_once()
+    {
+        var h = new Harness();
+        await h.ActivateAsync(new ConsentDecision(true, true));
+        await PressButtonAndKeyAsync(h);
+
+        h.Session.Disconnect();
+        Assert.Equal((1, 1), CountUps(h)); // synchronous, before cleanup
+        await h.FinishAsync();
+        Assert.Equal((1, 1), CountUps(h));
+        Assert.Equal(0, h.Session.Injector.HeldCount);
+    }
+
+    [Fact]
+    public async Task Peer_leaving_releases_held_button_and_key()
+    {
+        var h = new Harness();
+        await h.ActivateAsync(new ConsentDecision(true, true));
+        await PressButtonAndKeyAsync(h);
+        h.Transport.DeliverEndOfStream();
+        await h.FinishAsync();
+        Assert.Equal((1, 1), CountUps(h));
+        Assert.Equal(0, h.Session.Injector.HeldCount);
     }
 
     [Fact]
