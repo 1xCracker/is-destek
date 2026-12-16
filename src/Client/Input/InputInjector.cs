@@ -1,0 +1,136 @@
+using System.Drawing;
+using System.Runtime.InteropServices;
+using Shared;
+
+namespace Client.Input;
+
+public enum InjectionResult { Injected, NotAllowed, Blocked }
+
+/// <summary>
+/// Injects remote input via SendInput. Refuses unless the caller explicitly passes
+/// controlAllowed=true (consent enforcement point). SendInput returning 0 (UAC /
+/// secure desktop / UIPI) is reported as InjectionResult.Blocked and raises
+/// <see cref="InjectionBlocked"/>; it never throws.
+/// </summary>
+public sealed class InputInjector
+{
+    private readonly Func<NativeInput[], int> _send;
+
+    public InputInjector() : this(Native.Send) { }
+    internal InputInjector(Func<NativeInput[], int> send) => _send = send;
+
+    public event Action<InputEvent>? InjectionBlocked;
+
+    /// <summary>Maps normalized [0,65535] coordinates onto the monitor, in virtual-screen pixels.</summary>
+    public static Point ToScreen(InputEvent e, Rectangle monitor)
+    {
+        long x = Math.Clamp(e.X, 0, InputEvent.NormMax);
+        long y = Math.Clamp(e.Y, 0, InputEvent.NormMax);
+        int px = monitor.X + (int)((x * monitor.Width + InputEvent.NormMax / 2) / InputEvent.NormMax);
+        int py = monitor.Y + (int)((y * monitor.Height + InputEvent.NormMax / 2) / InputEvent.NormMax);
+        return new Point(Math.Min(px, monitor.Right - 1), Math.Min(py, monitor.Bottom - 1));
+    }
+
+    public bool Inject(InputEvent e, Rectangle monitorBounds, bool controlAllowed)
+        => TryInject(e, monitorBounds, controlAllowed) == InjectionResult.Injected;
+
+    public InjectionResult TryInject(InputEvent e, Rectangle monitorBounds, bool controlAllowed)
+    {
+        if (!controlAllowed) return InjectionResult.NotAllowed;
+        ArgumentNullException.ThrowIfNull(e);
+        var inputs = Build(e, monitorBounds);
+        if (inputs.Length == 0) return InjectionResult.Injected;
+        if (_send(inputs) == 0)
+        {
+            InjectionBlocked?.Invoke(e);
+            return InjectionResult.Blocked;
+        }
+        return InjectionResult.Injected;
+    }
+
+    internal static NativeInput[] Build(InputEvent e, Rectangle monitor)
+    {
+        switch (e.Kind)
+        {
+            case InputKind.MouseMove:
+            {
+                var p = ToScreen(e, monitor);
+                int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
+                int vw = Math.Max(1, GetSystemMetrics(78)), vh = Math.Max(1, GetSystemMetrics(79));
+                int nx = (int)((long)(p.X - vx) * 65535 / Math.Max(1, vw - 1));
+                int ny = (int)((long)(p.Y - vy) * 65535 / Math.Max(1, vh - 1));
+                return [Mouse(nx, ny, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)];
+            }
+            case InputKind.MouseButton:
+            {
+                uint flag = (e.Button, e.Down) switch
+                {
+                    (0, true) => MOUSEEVENTF_LEFTDOWN, (0, false) => MOUSEEVENTF_LEFTUP,
+                    (1, true) => MOUSEEVENTF_RIGHTDOWN, (1, false) => MOUSEEVENTF_RIGHTUP,
+                    (2, true) => MOUSEEVENTF_MIDDLEDOWN, (2, false) => MOUSEEVENTF_MIDDLEUP,
+                    _ => 0
+                };
+                return flag == 0 ? [] : [Mouse(0, 0, 0, flag)];
+            }
+            case InputKind.Wheel:
+                return [Mouse(0, 0, unchecked((uint)e.Button), MOUSEEVENTF_WHEEL)];
+            case InputKind.Key:
+                if (e.KeyCode is < 1 or > 254) return [];
+                return [Key((ushort)e.KeyCode, 0, e.Down ? 0 : KEYEVENTF_KEYUP)];
+            case InputKind.Text:
+                if (e.KeyCode is < 1 or > 0xFFFF) return [];
+                return
+                [
+                    Key(0, (ushort)e.KeyCode, KEYEVENTF_UNICODE),
+                    Key(0, (ushort)e.KeyCode, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
+                ];
+            default: return [];
+        }
+    }
+
+    private static NativeInput Mouse(int dx, int dy, uint data, uint flags) => new()
+    {
+        type = INPUT_MOUSE,
+        u = new InputUnion { mi = new MouseInput { dx = dx, dy = dy, mouseData = data, dwFlags = flags } }
+    };
+
+    private static NativeInput Key(ushort vk, ushort scan, uint flags) => new()
+    {
+        type = INPUT_KEYBOARD,
+        u = new InputUnion { ki = new KeyInput { wVk = vk, wScan = scan, dwFlags = flags } }
+    };
+
+    private const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
+    private const uint MOUSEEVENTF_MOVE = 0x1, MOUSEEVENTF_LEFTDOWN = 0x2, MOUSEEVENTF_LEFTUP = 0x4,
+        MOUSEEVENTF_RIGHTDOWN = 0x8, MOUSEEVENTF_RIGHTUP = 0x10, MOUSEEVENTF_MIDDLEDOWN = 0x20,
+        MOUSEEVENTF_MIDDLEUP = 0x40, MOUSEEVENTF_WHEEL = 0x800, MOUSEEVENTF_VIRTUALDESK = 0x4000,
+        MOUSEEVENTF_ABSOLUTE = 0x8000;
+    private const uint KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4;
+
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+
+    internal static class Native
+    {
+        public static int Send(NativeInput[] inputs) =>
+            (int)SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint n, NativeInput[] inputs, int size);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeInput { public uint type; public InputUnion u; }
+
+    [StructLayout(LayoutKind.Explicit)]
+    internal struct InputUnion
+    {
+        [FieldOffset(0)] public MouseInput mi;
+        [FieldOffset(0)] public KeyInput ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MouseInput { public int dx, dy; public uint mouseData, dwFlags, time; public nint dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct KeyInput { public ushort wVk, wScan; public uint dwFlags, time; public nint dwExtraInfo; }
+}
