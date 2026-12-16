@@ -218,7 +218,10 @@ public sealed class Spake2
     }
 
     // w = Argon2id(UTF-8(code), "remote-support-v1-spake2", 40 bytes) mod n (Ruling 7).
-    // 320 bits = log2(n) + 64, per RFC 9382 section 3.2 (bias <= 2^-64).
+    // RFC 9382 section 3.2: "w = MHF(pw) mod p", where the RFC (following NIST SP 800-56A r3)
+    // suggests reducing a hash value 64 bits longer than needed to represent the group order,
+    // to remove the modular bias. The P-256 order n is 256 bits; 40 bytes = 320 bits = 256 + 64,
+    // so the bias of the big-endian output reduced mod n is at most 2^-64.
     private static BigInteger DeriveW(string password)
     {
         string code = SessionCode.Normalize(password);
