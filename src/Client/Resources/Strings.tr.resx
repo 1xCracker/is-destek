@@ -25,4 +25,7 @@
   <data name="CodePairing" xml:space="preserve"><value>Bir destek uzmanı bağlanıyor. Lütfen istek penceresini yanıtlayın.</value></data>
   <data name="ErrorRelayUnavailable" xml:space="preserve"><value>Destek sunucusuna ulaşılamadı.</value></data>
   <data name="TryAgain" xml:space="preserve"><value>Tekrar dene</value></data>
+  <data name="SessionEndedNewCode" xml:space="preserve"><value>Oturum sona erdi. Yeni kod aşağıda.</value></data>
+  <data name="ErrorRelayAddress" xml:space="preserve"><value>Destek sunucusu adresi geçersiz. --relay ayarını veya REMOTE_SUPPORT_RELAY değerini kontrol edin.</value></data>
+  <data name="ErrorCodeGeneration" xml:space="preserve"><value>Oturum kodu oluşturulamadı.</value></data>
 </root>

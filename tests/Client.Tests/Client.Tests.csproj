@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Client\Client.csproj" />
+    <!-- Only for the cross-check that the client retires a code before RelayHub.DefaultTtl. -->
+    <ProjectReference Include="..\..\src\Relay\Relay.csproj" />
   </ItemGroup>
 
 </Project>

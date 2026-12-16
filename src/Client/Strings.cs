@@ -32,4 +32,7 @@ public static class Strings
     public static string CodePairing => Get(nameof(CodePairing));
     public static string ErrorRelayUnavailable => Get(nameof(ErrorRelayUnavailable));
     public static string TryAgain => Get(nameof(TryAgain));
+    public static string SessionEndedNewCode => Get(nameof(SessionEndedNewCode));
+    public static string ErrorRelayAddress => Get(nameof(ErrorRelayAddress));
+    public static string ErrorCodeGeneration => Get(nameof(ErrorCodeGeneration));
 }

@@ -1,25 +1,23 @@
 ﻿using System.Windows;
+using Client.Session;
 
 namespace Client;
 
 /// <summary>
-/// Starts the customer main screen. Relay address: <c>--relay &lt;url&gt;</c>, else the
-/// <c>REMOTE_SUPPORT_RELAY</c> environment variable, else the local development relay.
-/// ClientSession accepts only wss:// (ws:// for loopback); anything else ends as a failed attempt on screen.
+/// Starts the customer main screen with the relay address from <see cref="RelayAddress"/>
+/// (<c>--relay &lt;url&gt;</c>, else <c>REMOTE_SUPPORT_RELAY</c>, else the local development relay).
+/// A malformed address is shown as an error and nothing connects.
 /// On exit (window closed, app shutdown, Windows logoff) every session is disconnected (Ruling J).
 /// </summary>
 public partial class App : Application
 {
-    private const string DefaultRelay = "ws://localhost:5113/ws";
-    private const string RelayEnvVar = "REMOTE_SUPPORT_RELAY";
-
     private MainWindow? _main;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnMainWindowClose;
-        _main = new MainWindow(ResolveRelayUrl(e.Args));
+        _main = new MainWindow(RelayAddress.FromEnvironment(e.Args));
         MainWindow = _main;
         _main.Show();
     }
@@ -34,16 +32,5 @@ public partial class App : Application
     {
         _main?.ShutdownSessions();   // idempotent; covers Shutdown() paths that skip Closing
         base.OnExit(e);
-    }
-
-    internal static Uri ResolveRelayUrl(string[] args)
-    {
-        string? value = null;
-        for (int i = 0; i < args.Length - 1; i++)
-            if (string.Equals(args[i], "--relay", StringComparison.OrdinalIgnoreCase)) value = args[i + 1];
-        value ??= Environment.GetEnvironmentVariable(RelayEnvVar);
-        if (string.IsNullOrWhiteSpace(value) || !Uri.TryCreate(value, UriKind.Absolute, out var uri))
-            uri = new Uri(DefaultRelay);
-        return uri;
     }
 }

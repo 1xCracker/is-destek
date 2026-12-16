@@ -20,7 +20,7 @@ public partial class MainWindow : Window, ICodeSessionHost
 {
     private static readonly TimeSpan ShutdownWait = TimeSpan.FromSeconds(3);
 
-    private readonly Uri _relayUrl;
+    private readonly Uri? _relayUrl;   // null: the configured relay address is malformed; nothing connects
     private readonly CodeLifecycle _life;
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<long, RunningSession> _sessions = new();   // until each reports Ended
@@ -28,9 +28,10 @@ public partial class MainWindow : Window, ICodeSessionHost
 
     private sealed record RunningSession(ClientSession Session, Task Run);
 
-    public MainWindow(Uri relayUrl)
+    public MainWindow(RelayAddress relay)
     {
-        _relayUrl = relayUrl ?? throw new ArgumentNullException(nameof(relayUrl));
+        ArgumentNullException.ThrowIfNull(relay);
+        _relayUrl = relay.Url;
         InitializeComponent();
         Title = Strings.AppTitle;
         CodeLabelText.Text = Strings.CodeLabel;
@@ -44,6 +45,7 @@ public partial class MainWindow : Window, ICodeSessionHost
         Loaded += (_, _) =>
         {
             Render();
+            if (_relayUrl is null) return;   // Render shows ErrorRelayAddress; no code, no connection
             _timer.Start();
             _life.Start();
         };
@@ -59,6 +61,7 @@ public partial class MainWindow : Window, ICodeSessionHost
         ClientSession session;
         try
         {
+            if (_relayUrl is null) throw new InvalidOperationException("No usable relay address.");   // not reached: Start is skipped
             var ui = new WpfSessionUi(Dispatcher);
             session = new ClientSession(_relayUrl, ui, new InputInjector(), new ScreenFrameSource(PrimaryMonitorIndex()));
             ui.Attach(session);   // Ruling J: consent window + banner for this session
@@ -127,23 +130,26 @@ public partial class MainWindow : Window, ICodeSessionHost
         HintText.Text = code is null ? "" : Strings.CodeHint;
         RetryButton.Visibility = _life.Phase == CodePhase.Failed ? Visibility.Visible : Visibility.Collapsed;
 
+        // A finished session's end reason is never rendered under a new code: after a session with a supporter
+        // the new code carries only the neutral SessionEndedNewCode text.
         (string status, bool error) = _life.Phase switch
         {
-            CodePhase.Generating or CodePhase.WaitingForCreated or CodePhase.Ended
-                => (Join(SessionEndText.For(_life.LastEndReason), Strings.CodePreparing), false),
-            CodePhase.Showing => (SessionEndText.For(_life.LastEndReason) ?? "", false),
+            CodePhase.Idle when _relayUrl is null => (Strings.ErrorRelayAddress, true),
+            CodePhase.Generating or CodePhase.WaitingForCreated or CodePhase.Ended => (Strings.CodePreparing, false),
+            CodePhase.Showing => (_life.NewCodeAfterSession ? Strings.SessionEndedNewCode : "", false),
             CodePhase.Pairing => (Strings.CodePairing, false),
             CodePhase.Active => (Strings.AccessOn, false),
-            CodePhase.Failed => (_life.Failure is CodeFailure.CreatedTimeout or CodeFailure.RegistrationFailed
-                ? Strings.ErrorRelayUnavailable
-                : SessionEndText.For(_life.LastEndReason) ?? Strings.ErrorRelayUnavailable, true),
+            CodePhase.Failed => (_life.Failure switch
+            {
+                CodeFailure.CodeGenerationFailed => Strings.ErrorCodeGeneration,
+                CodeFailure.CreatedTimeout or CodeFailure.RegistrationFailed => Strings.ErrorRelayUnavailable,
+                _ => SessionEndText.For(_life.LastEndReason) ?? Strings.ErrorRelayUnavailable,
+            }, true),
             _ => ("", false),
         };
         StatusText.Text = status;
         StatusText.Foreground = error ? Brushes.Firebrick : Brushes.Black;
     }
-
-    private static string Join(string? first, string second) => first is null ? second : first + " " + second;
 
     private void OnRetry(object sender, RoutedEventArgs e) => _life.Retry();
 

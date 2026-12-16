@@ -23,8 +23,8 @@ public enum CodePhase
 }
 
 /// <summary>Why the machine is Failed: no Created in time, the session ended before Created (relay unreachable or
-/// refused), or the relay connection ended while the code was shown.</summary>
-public enum CodeFailure { None, CreatedTimeout, RegistrationFailed, SessionEnded }
+/// refused), the relay connection ended while the code was shown, or no usable code could be generated.</summary>
+public enum CodeFailure { None, CreatedTimeout, RegistrationFailed, SessionEnded, CodeGenerationFailed }
 
 /// <summary>Runs one <see cref="ClientSession"/> per attempt. Implemented by the main window.</summary>
 public interface ICodeSessionHost
@@ -48,7 +48,20 @@ public interface ICodeSessionHost
 /// </summary>
 public sealed class CodeLifecycle
 {
-    public static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(5);
+    /// <summary>Lifetime of a code at the relay (RelayHub.DefaultTtl), counted from the relay receiving Create.</summary>
+    public static readonly TimeSpan RelayCodeTtl = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How much earlier than the relay the client retires a code. The client clock starts at Created, which is
+    /// later than the relay's (Create receipt) by up to <see cref="CreatedTimeout"/>; the margin covers that plus
+    /// slack, so the client always rolls over before the relay expires the code and no supporter is left typing
+    /// a code that the relay has already dropped.
+    /// </summary>
+    public static readonly TimeSpan ExpiryMargin = TimeSpan.FromSeconds(15);
+
+    /// <summary>Displayed lifetime of a code on the client: 4:45.</summary>
+    public static readonly TimeSpan CodeLifetime = RelayCodeTtl - ExpiryMargin;
+
     public static readonly TimeSpan CreatedTimeout = TimeSpan.FromSeconds(10);
 
     private readonly ICodeSessionHost _host;
@@ -73,8 +86,11 @@ public sealed class CodeLifecycle
 
     public CodeFailure Failure { get; private set; }
 
-    /// <summary>Reason of the last session end of a current attempt (for the user message), or None.</summary>
+    /// <summary>Reason of the last session end of a current attempt, or None. Cleared when a fresh code is shown.</summary>
     public SessionEndReason LastEndReason { get; private set; }
+
+    /// <summary>True while the code on screen (or being prepared) replaces one whose session with a supporter just ended.</summary>
+    public bool NewCodeAfterSession { get; private set; }
 
     /// <summary>The 4-4-4 display form, only while <see cref="CodePhase.Showing"/>.</summary>
     public string? DisplayCode => Phase == CodePhase.Showing && _code is not null ? SessionCode.FormatForDisplay(_code) : null;
@@ -110,6 +126,7 @@ public sealed class CodeLifecycle
     {
         if (!IsCurrent(attempt) || Phase != CodePhase.WaitingForCreated) return;
         _expiresAt = _now() + CodeLifetime;
+        LastEndReason = SessionEndReason.None;   // an old end reason never sits under a fresh code
         SetPhase(CodePhase.Showing);
     }
 
@@ -139,11 +156,14 @@ public sealed class CodeLifecycle
         ForgetCode();
 
         bool hadPeer = was is CodePhase.Pairing or CodePhase.Active;
-        bool relayExpired = was == CodePhase.Showing && reason == SessionEndReason.CodeExpired;
-        if (hadPeer || relayExpired)
+        // The relay ends an expired host room with a plain close, not an "Expired" error, so an end while
+        // showing a code that is within ExpiryMargin of its client expiry is treated as expiry and rolls over.
+        bool nearExpiry = was == CodePhase.Showing
+            && (reason == SessionEndReason.CodeExpired || _expiresAt - _now() <= ExpiryMargin);
+        if (hadPeer || nearExpiry)
         {
             SetPhase(CodePhase.Ended);
-            Begin(keepEndReason: true);
+            Begin(afterSession: hadPeer);
         }
         else
         {
@@ -153,7 +173,7 @@ public sealed class CodeLifecycle
         }
     }
 
-    /// <summary>Call periodically (UI timer). Enforces the Created timeout and the 5-minute rollover.</summary>
+    /// <summary>Call periodically (UI timer). Enforces the Created timeout and the rollover at CodeLifetime (4:45, before the relay TTL).</summary>
     public void Tick()
     {
         if (_shutDown) return;
@@ -187,18 +207,28 @@ public sealed class CodeLifecycle
         SetPhase(CodePhase.Idle);
     }
 
-    private void Begin(bool keepEndReason = false)
+    private void Begin(bool afterSession = false)
     {
-        SetPhase(CodePhase.Generating);
+        NewCodeAfterSession = afterSession;
+        if (!afterSession) LastEndReason = SessionEndReason.None;
         Failure = CodeFailure.None;
-        if (!keepEndReason) LastEndReason = SessionEndReason.None;
+        SetPhase(CodePhase.Generating);
 
-        string code = _generate();
-        if (code == _previousCode) code = _generate();   // a shown code is never handed out again
-        if (!SessionCode.IsValidFormat(code) || code == _previousCode)
+        string? code;
+        try
         {
+            code = _generate();
+            if (code == _previousCode) code = _generate();   // a shown code is never handed out again
+        }
+        catch (Exception) { code = null; }
+        if (code is null || !SessionCode.IsValidFormat(code) || code == _previousCode)
+        {
+            // Never throw into the dispatcher: fail visibly, show no code, allow Retry.
+            _code = null;
+            NewCodeAfterSession = false;
+            Failure = CodeFailure.CodeGenerationFailed;
             SetPhase(CodePhase.Failed);
-            throw new InvalidOperationException("Code generator returned an unusable code.");
+            return;
         }
 
         _attempt++;
