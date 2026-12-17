@@ -44,8 +44,13 @@ public sealed class ClientSession
         _consent = consent ?? throw new ArgumentNullException(nameof(consent));
         _injector = injector ?? throw new ArgumentNullException(nameof(injector));
         _frames = frames ?? throw new ArgumentNullException(nameof(frames));
-        // Any control true -> false transition (Revoke, RevokeAll, Close) releases held buttons and keys.
-        Access.Changed += () => { if (!Access.ControlAllowed) _injector.ReleaseAll(); };
+        // Every change: first attempt the Access update to the supporter, then (if control is now off)
+        // release held buttons and keys.
+        Access.Changed += () =>
+        {
+            KickAccessUpdate();
+            if (!Access.ControlAllowed) _injector.ReleaseAll();
+        };
     }
 
     /// <summary>What the customer allowed. Fresh per session; closed for good when the session ends.</summary>
@@ -135,8 +140,10 @@ public sealed class ClientSession
             token.ThrowIfCancellationRequested();
 
             SetState(ClientSessionState.Active);
-            await SendSecureAsync(transport, channel, ChannelMessageKind.Access,
-                ChannelMessage.AccessBody(Access.ViewAllowed, Access.ControlAllowed), token);
+            // From here on every Access change is sent to the supporter; this is the first one.
+            _liveTransport = transport;
+            _liveChannel = channel;
+            await SendAccessUpdateAsync(transport, channel, null, token);
             if (Access.ViewAllowed)
             {
                 await SendSecureAsync(transport, channel, ChannelMessageKind.ScreenInfo,
@@ -168,6 +175,9 @@ public sealed class ClientSession
             try { linked.Cancel(); } catch (ObjectDisposedException) { }
             await ObserveAsync(receiveTask);
             await ObserveAsync(captureTask);
+            await ObserveAsync(PendingAccessSends());   // the final Access(0) goes out before Close
+            _liveChannel = null;
+            _liveTransport = null;
 
             if (transport is not null)
             {
@@ -257,6 +267,63 @@ public sealed class ClientSession
         finally { _sendGate.Release(); }
     }
 
+    // ---- Access updates (ChannelMessage.Access, format unchanged) ----
+    private volatile IRelayTransport? _liveTransport;   // set once the first Access message may be sent
+    private volatile SecureChannel? _liveChannel;
+    private int _lastAccessFlags = -1;                  // guarded by _sendGate
+    private readonly object _accessSendLock = new();
+    private Task _accessSends = Task.CompletedTask;
+
+    /// <summary>
+    /// Starts sending the current flags (or <paramref name="flagsOverride"/>) if the channel is live.
+    /// Synchronous up to the send gate, so the attempt is made before the caller continues
+    /// (e.g. before held input is released). Never throws; nothing is logged.
+    /// </summary>
+    private void KickAccessUpdate(byte? flagsOverride = null)
+    {
+        var t = _liveTransport;
+        var c = _liveChannel;
+        if (t is null || c is null) return;
+        var send = SendAccessUpdateQuietlyAsync(t, c, flagsOverride);
+        lock (_accessSendLock) _accessSends = Task.WhenAll(_accessSends, send);
+    }
+
+    private Task PendingAccessSends()
+    {
+        lock (_accessSendLock) return _accessSends;
+    }
+
+    private async Task SendAccessUpdateQuietlyAsync(IRelayTransport t, SecureChannel c, byte? flagsOverride)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await SendAccessUpdateAsync(t, c, flagsOverride, cts.Token);
+        }
+        catch { /* connection or channel already gone; the session is ending */ }
+    }
+
+    /// <summary>
+    /// Sends Access with the flags as they are when the send gate is held (latest state wins), and
+    /// only if they differ from the last flags sent, so an unchanged state sends nothing. Goes through
+    /// the same gate as Tile/InputBlocked, keeping record order.
+    /// </summary>
+    private async Task SendAccessUpdateAsync(IRelayTransport transport, SecureChannel channel, byte? flagsOverride,
+                                             CancellationToken token)
+    {
+        await _sendGate.WaitAsync(token);
+        try
+        {
+            if (_liveChannel is null) return;   // channel torn down
+            byte flags = flagsOverride ?? ChannelMessage.AccessBody(Access.ViewAllowed, Access.ControlAllowed)[0];
+            if (flags == _lastAccessFlags) return;
+            _lastAccessFlags = flags;
+            byte[] record = channel.Seal(ChannelMessage.Encode(ChannelMessageKind.Access, [flags]));
+            await transport.SendAsync(new Envelope(MessageType.Ciphertext, "", record).Serialize(), token);
+        }
+        finally { _sendGate.Release(); }
+    }
+
     private static Task SendFrameAsync(IRelayTransport transport, MessageType type, byte[] payload, CancellationToken token)
         => transport.SendAsync(new Envelope(type, "", payload).Serialize(), token);
 
@@ -289,6 +356,7 @@ public sealed class ClientSession
     /// <summary>First reason wins. Access is closed on every call, before anything else.</summary>
     private void End(SessionEndReason reason)
     {
+        KickAccessUpdate(0);       // tell the supporter first (attempt), then
         _injector.ReleaseAll();   // release held input before access is closed
         Access.Close();
         _injector.ReleaseAll();   // and anything a racing injection pressed meanwhile

@@ -24,12 +24,14 @@ public class ClientSessionTests
         private readonly Channel<byte[]?> _incoming = Channel.CreateUnbounded<byte[]?>();
         public readonly Channel<byte[]> Sent = Channel.CreateUnbounded<byte[]>();
         public readonly List<Envelope> AllSent = new();
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Log = new();
         public Exception? FailReceiveWith;
         public bool Closed;
 
         public Task SendAsync(byte[] frame, CancellationToken ct)
         {
             lock (AllSent) AllSent.Add(Envelope.Parse(frame));
+            Log.Enqueue("send:" + Envelope.Parse(frame).Type);
             Sent.Writer.TryWrite(frame);
             return Task.CompletedTask;
         }
@@ -101,11 +103,12 @@ public class ClientSessionTests
         public readonly ClientSession Session;
         public readonly List<string> Shown = new();
         public SecureChannel? Support;
+        private byte[]? _key;
         public Task Run = Task.CompletedTask;
 
         public Harness(Func<InputInjector.NativeInput[], (int, int)>? send = null)
         {
-            var injector = new InputInjector(send ?? (inputs => { lock (Injected) Injected.Add(inputs); return (inputs.Length, 0); }));
+            var injector = new InputInjector(send ?? (inputs => { Transport.Log.Enqueue("inject"); lock (Injected) Injected.Add(inputs); return (inputs.Length, 0); }));
             Session = new ClientSession(_ => Task.FromResult<IRelayTransport>(Transport), Consent, injector, Frames);
             Session.CodeReady += c => { lock (Shown) Shown.Add(c); };
             Session.InputProcessed += r => Processed.Writer.TryWrite(r);
@@ -130,6 +133,7 @@ public class ClientSessionTests
             Assert.Equal(MessageType.Spake, tagA.Type);
             Transport.Deliver(MessageType.Spake, res.ConfirmationTag);
             if (!sup.VerifyPeerConfirmation(tagA.Payload, out var key)) return false;
+            _key = (byte[])key.Clone();
             Support = new SecureChannel(key, isClient: false);
             return true;
         }
@@ -151,6 +155,22 @@ public class ClientSessionTests
             var (kind, body) = await NextSecureAsync();
             Assert.Equal(ChannelMessageKind.Access, kind);
             return body[0];
+        }
+
+        /// <summary>Flags of every Access message the client has sent so far, in order (independent decoder).</summary>
+        public byte[] AccessFlagsSent()
+        {
+            using var observer = new SecureChannel(_key!, isClient: false);
+            return Transport.Snapshot().Where(e => e.Type == MessageType.Ciphertext)
+                .Select(e => ChannelMessage.Decode(observer.Open(e.Payload)))
+                .Where(m => m.Kind == ChannelMessageKind.Access)
+                .Select(m => m.Body.Single()).ToArray();
+        }
+
+        public async Task WaitForAccessCountAsync(int n)
+        {
+            var deadline = DateTime.UtcNow + Timeout;
+            while (AccessFlagsSent().Length < n && DateTime.UtcNow < deadline) await Task.Delay(10);
         }
 
         public void SendInput(InputEvent e)
@@ -433,6 +453,88 @@ public class ClientSessionTests
         await h.FinishAsync();
         Assert.Equal((1, 1), CountUps(h));
         Assert.Equal(0, h.Session.Injector.HeldCount);
+    }
+
+    // ---------------- Access updates to the supporter ----------------
+
+    private const byte V = ChannelMessage.ViewFlag, C = ChannelMessage.ControlFlag;
+
+    [Fact]
+    public async Task Granting_control_sends_view_and_control()
+    {
+        var h = new Harness();
+        Assert.Equal(V, await h.ActivateAsync(new ConsentDecision(true, false)));
+        h.Session.Access.Grant(AccessKind.Control);
+        await h.WaitForAccessCountAsync(2);
+        Assert.Equal(new[] { V, (byte)(V | C) }, h.AccessFlagsSent());
+        h.Session.Disconnect();
+        await h.FinishAsync();
+    }
+
+    [Fact]
+    public async Task Each_change_sends_one_Access_and_unchanged_state_sends_none()
+    {
+        var h = new Harness();
+        await h.ActivateAsync(new ConsentDecision(true, true));
+
+        h.Session.Access.Revoke(AccessKind.Control);
+        await h.WaitForAccessCountAsync(2);
+        h.Session.Access.Revoke(AccessKind.Control);       // no change
+        h.Session.Access.Grant(AccessKind.View);            // no change
+        h.Session.Access.Revoke(AccessKind.View);
+        await h.WaitForAccessCountAsync(3);
+        h.Session.Access.RevokeAll();                       // no change
+
+        // Barrier: an input round-trip goes through the same loop after the changes above.
+        h.SendInput(KeyA);
+        await h.NextProcessedAsync();
+        Assert.Equal(new byte[] { V | C, V, 0 }, h.AccessFlagsSent());
+
+        h.Session.Disconnect();
+        await h.FinishAsync();
+        Assert.Equal(new byte[] { V | C, V, 0 }, h.AccessFlagsSent()); // already 0: nothing more at the end
+    }
+
+    [Fact]
+    public async Task Disconnect_sends_Access_none_before_Close()
+    {
+        var h = new Harness();
+        await h.ActivateAsync(new ConsentDecision(true, true));
+        h.Session.Disconnect();
+        await h.FinishAsync();
+        Assert.Equal(new byte[] { V | C, 0 }, h.AccessFlagsSent());
+        Assert.Equal(MessageType.Close, h.Transport.Snapshot()[^1].Type);
+    }
+
+    [Fact]
+    public async Task Revoke_attempts_Access_update_before_releasing_held_input()
+    {
+        var h = new Harness();
+        await h.ActivateAsync(new ConsentDecision(true, true));
+        ChannelMessageKind kind;
+        do (kind, _) = await h.NextSecureAsync(); while (kind != ChannelMessageKind.Tile); // capture send done
+        await PressButtonAndKeyAsync(h);
+
+        int mark = h.Transport.Log.Count;
+        h.Session.Access.Revoke(AccessKind.Control);
+        var after = h.Transport.Log.Skip(mark).ToArray();
+        Assert.Equal(new[] { "send:Ciphertext", "inject" }, after.Take(2));
+        Assert.Equal(new byte[] { V | C, V }, h.AccessFlagsSent());
+
+        h.Session.Disconnect();
+        await h.FinishAsync();
+    }
+
+    [Fact]
+    public async Task No_Access_update_before_the_channel_is_up_or_after_denial()
+    {
+        var h = new Harness();
+        h.Start();
+        Assert.True(await h.HandshakeAsync());
+        await h.Consent.Asked.Task.WaitAsync(Timeout);
+        h.Consent.Answer(ConsentDecision.None);
+        await h.FinishAsync();
+        Assert.Empty(h.AccessFlagsSent());
     }
 
     [Fact]
