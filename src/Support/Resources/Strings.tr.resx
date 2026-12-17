@@ -24,4 +24,9 @@
   <data name="InputBlockedNotice" xml:space="preserve"><value>Bu pencere kontrol edilemiyor (örneğin yönetici izni penceresi).</value></data>
   <data name="ErrorCodeFormat" xml:space="preserve"><value>12 haneli kodu girin.</value></data>
   <data name="ErrorRelayAddress" xml:space="preserve"><value>Aracı sunucu adresi geçersiz.</value></data>
+  <data name="HomeHint" xml:space="preserve"><value>Başlamak için müşterinin ekranındaki kodu girin.</value></data>
+  <data name="RecentTitle" xml:space="preserve"><value>Son bağlantılar</value></data>
+  <data name="RecentEmpty" xml:space="preserve"><value>Henüz bağlantı yok. Müşterinin ekranındaki 12 haneli kodu girin.</value></data>
+  <data name="RecentCodeFormat" xml:space="preserve"><value>Kod: •••• {0}</value></data>
+  <data name="RecentInProgress" xml:space="preserve"><value>Devam ediyor</value></data>
 </root>

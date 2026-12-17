@@ -34,7 +34,10 @@ public partial class MainWindow : Window, ICodeSessionHost
         _relayUrl = relay.Url;
         InitializeComponent();
         Title = Strings.AppTitle;
+        TitleText.Text = Strings.AppTitle;
         CodeLabelText.Text = Strings.CodeLabel;
+        AccessText.Text = Strings.AccessOn;
+        DisconnectButton.Content = Strings.Disconnect;
         RetryButton.Content = Strings.TryAgain;
 
         _life = new CodeLifecycle(this, () => DateTimeOffset.UtcNow);
@@ -62,9 +65,8 @@ public partial class MainWindow : Window, ICodeSessionHost
         try
         {
             if (_relayUrl is null) throw new InvalidOperationException("No usable relay address.");   // not reached: Start is skipped
-            var ui = new WpfSessionUi(Dispatcher);
-            session = new ClientSession(_relayUrl, ui, new InputInjector(), new ScreenFrameSource(PrimaryMonitorIndex()));
-            ui.Attach(session);   // Ruling J: consent window + banner for this session
+            var consent = new AutoConsentPrompt();   // no prompt: the one-time code is the authorisation
+            session = new ClientSession(_relayUrl, consent, new InputInjector(), new ScreenFrameSource(PrimaryMonitorIndex()));
         }
         catch (Exception)
         {
@@ -130,6 +132,12 @@ public partial class MainWindow : Window, ICodeSessionHost
         HintText.Text = code is null ? "" : Strings.CodeHint;
         RetryButton.Visibility = _life.Phase == CodePhase.Failed ? Visibility.Visible : Visibility.Collapsed;
 
+        // Access panel replaces the code card while a supporter is connected.
+        bool active = _life.Phase == CodePhase.Active;
+        AccessPanel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        CodeCard.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        if (active && WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+
         // A finished session's end reason is never rendered under a new code: after a session with a supporter
         // the new code carries only the neutral SessionEndedNewCode text.
         (string status, bool error) = _life.Phase switch
@@ -138,7 +146,7 @@ public partial class MainWindow : Window, ICodeSessionHost
             CodePhase.Generating or CodePhase.WaitingForCreated or CodePhase.Ended => (Strings.CodePreparing, false),
             CodePhase.Showing => (_life.NewCodeAfterSession ? Strings.SessionEndedNewCode : "", false),
             CodePhase.Pairing => (Strings.CodePairing, false),
-            CodePhase.Active => (Strings.AccessOn, false),
+            CodePhase.Active => ("", false),   // the access panel carries the message
             CodePhase.Failed => (_life.Failure switch
             {
                 CodeFailure.CodeGenerationFailed => Strings.ErrorCodeGeneration,
@@ -148,10 +156,27 @@ public partial class MainWindow : Window, ICodeSessionHost
             _ => ("", false),
         };
         StatusText.Text = status;
-        StatusText.Foreground = error ? Brushes.Firebrick : Brushes.Black;
+        StatusText.Foreground = error ? (Brush)FindResource("DangerBrush") : (Brush)FindResource("InkBrush");
     }
 
     private void OnRetry(object sender, RoutedEventArgs e) => _life.Retry();
+
+    /// <summary>The customer ends the access from here. Every running session is disconnected (one per process).</summary>
+    private void OnDisconnect(object sender, RoutedEventArgs e)
+    {
+        foreach (var running in _sessions.Values) running.Session.Disconnect();
+    }
+
+    /// <summary>
+    /// While access is live the window cannot be minimised: the access panel with Disconnect must stay in view.
+    /// Restoring is done here so the rule also covers the taskbar, Win+Down and "show desktop".
+    /// </summary>
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (_life.Phase == CodePhase.Active && WindowState == WindowState.Minimized)
+            Dispatcher.BeginInvoke(() => { if (_life.Phase == CodePhase.Active) WindowState = WindowState.Normal; });
+    }
 
     private static int PrimaryMonitorIndex()
     {

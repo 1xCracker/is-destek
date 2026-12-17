@@ -1,27 +1,96 @@
 ﻿<Window x:Class="Support.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="1100" Height="720" MinWidth="520" MinHeight="360"
+        Width="1100" Height="720" MinWidth="560" MinHeight="380"
         WindowStartupLocation="CenterScreen">
     <DockPanel>
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="12,10">
-            <TextBlock x:Name="CodeLabelText" VerticalAlignment="Center" FontSize="14" Foreground="#555"/>
-            <TextBox x:Name="CodeBox" Width="170" Margin="10,0,0,0" FontSize="16" FontFamily="Consolas"
-                     MaxLength="16" VerticalContentAlignment="Center" KeyDown="OnCodeKeyDown"/>
-            <Button x:Name="ConnectButton" Margin="10,0,0,0" Padding="14,4" Click="OnConnect"/>
-            <Button x:Name="DisconnectButton" Margin="10,0,0,0" Padding="14,4" Click="OnDisconnect" IsEnabled="False"/>
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Margin="16,0,0,0" FontSize="13" TextWrapping="Wrap"/>
-        </StackPanel>
-        <TextBlock x:Name="NoticeText" DockPanel.Dock="Top" Margin="12,0,12,6" FontSize="13"
-                   Foreground="DarkOrange" TextWrapping="Wrap" Visibility="Collapsed"/>
-        <!-- The view area: the image is drawn with uniform scaling, centred (letterboxed). Mouse positions are taken
-             relative to this grid and mapped with RemoteViewer.ToRemote. -->
-        <Grid x:Name="ViewArea" Background="Black" Focusable="True" FocusVisualStyle="{x:Null}" ClipToBounds="True"
-              MouseMove="OnViewMouseMove" MouseDown="OnViewMouseDown" MouseUp="OnViewMouseUp"
-              MouseWheel="OnViewMouseWheel" PreviewKeyDown="OnViewKeyDown" PreviewKeyUp="OnViewKeyUp"
-              LostKeyboardFocus="OnViewLostFocus" LostMouseCapture="OnViewLostMouseCapture">
-            <Image x:Name="RemoteImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
-                   IsHitTestVisible="False"/>
+        <!-- Top bar: code, connect, disconnect, status. -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="20,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="CodeLabelText" Style="{StaticResource Muted}" VerticalAlignment="Center"
+                           Margin="0,0,12,0"/>
+                <TextBox x:Name="CodeBox" Grid.Column="1" Width="210" FontFamily="{StaticResource CodeFont}"
+                         FontSize="16" MaxLength="16" KeyDown="OnCodeKeyDown"/>
+                <Button x:Name="ConnectButton" Grid.Column="2" Style="{StaticResource PrimaryButton}"
+                        Margin="10,0,0,0" Click="OnConnect"/>
+                <Button x:Name="DisconnectButton" Grid.Column="3" Margin="8,0,0,0" Click="OnDisconnect"
+                        IsEnabled="False"/>
+                <TextBlock x:Name="StatusText" Grid.Column="4" VerticalAlignment="Center" Margin="18,0,0,0"
+                           FontSize="13"/>
+            </Grid>
+        </Border>
+        <TextBlock x:Name="NoticeText" DockPanel.Dock="Top" Margin="20,8,20,0" FontSize="13"
+                   Foreground="#9A5B00" Visibility="Collapsed"/>
+
+        <Grid>
+            <!-- The view area: the image is drawn with uniform scaling, centred (letterboxed). Mouse positions are taken
+                 relative to this grid and mapped with RemoteViewer.ToRemote. -->
+            <Grid x:Name="ViewArea" Background="Black" Focusable="True" FocusVisualStyle="{x:Null}" ClipToBounds="True"
+                  Visibility="Collapsed"
+                  MouseMove="OnViewMouseMove" MouseDown="OnViewMouseDown" MouseUp="OnViewMouseUp"
+                  MouseWheel="OnViewMouseWheel" PreviewKeyDown="OnViewKeyDown" PreviewKeyUp="OnViewKeyUp"
+                  LostKeyboardFocus="OnViewLostFocus" LostMouseCapture="OnViewLostMouseCapture">
+                <Image x:Name="RemoteImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                       IsHitTestVisible="False"/>
+            </Grid>
+
+            <!-- Shown until a remote screen arrives: how to start, and the supporter's recent connections. -->
+            <Grid x:Name="HomePanel">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="380"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="64,24,40,24">
+                    <TextBlock x:Name="HomeTitleText" FontFamily="{StaticResource DisplayFont}" FontSize="30"/>
+                    <TextBlock x:Name="HomeHintText" Style="{StaticResource Muted}" FontSize="16"
+                               Margin="0,12,0,0" MaxWidth="460"/>
+                </StackPanel>
+                <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0,24,24,24">
+                    <DockPanel>
+                        <TextBlock x:Name="RecentTitleText" DockPanel.Dock="Top" FontFamily="{StaticResource DisplayFont}"
+                                   FontSize="17" Margin="0,0,0,14"/>
+                        <TextBlock x:Name="RecentEmptyText" DockPanel.Dock="Top" Style="{StaticResource Muted}"
+                                   Margin="0,0,0,12" Visibility="Collapsed"/>
+                        <ListBox x:Name="RecentList" BorderThickness="0" Background="Transparent"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0"/>
+                                    <Setter Property="Margin" Value="0,0,0,8"/>
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="Focusable" Value="False"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <ContentPresenter/>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource PaperBrush}" CornerRadius="12" Padding="14,12">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Muted}"
+                                                       FontSize="12" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
+            </Grid>
         </Grid>
     </DockPanel>
 </Window>

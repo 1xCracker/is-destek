@@ -7,7 +7,7 @@
   <data name="CodeLabel" xml:space="preserve"><value>Session code</value></data>
   <data name="Connect" xml:space="preserve"><value>Connect</value></data>
   <data name="ConsentPrompt" xml:space="preserve"><value>A support person wants to view and control your screen. Allow?</value></data>
-  <data name="Disconnect" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="Disconnect" xml:space="preserve"><value>End connection</value></data>
   <data name="AccessOn" xml:space="preserve"><value>Remote access is active</value></data>
   <data name="ErrorCodeInvalid" xml:space="preserve"><value>The code is invalid.</value></data>
   <data name="ErrorCodeUsed" xml:space="preserve"><value>This code has already been used.</value></data>

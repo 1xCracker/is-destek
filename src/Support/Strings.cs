@@ -30,4 +30,9 @@ public static class Strings
     public static string InputBlockedNotice => Get(nameof(InputBlockedNotice));
     public static string ErrorCodeFormat => Get(nameof(ErrorCodeFormat));
     public static string ErrorRelayAddress => Get(nameof(ErrorRelayAddress));
+    public static string HomeHint => Get(nameof(HomeHint));
+    public static string RecentTitle => Get(nameof(RecentTitle));
+    public static string RecentEmpty => Get(nameof(RecentEmpty));
+    public static string RecentCodeFormat => Get(nameof(RecentCodeFormat));
+    public static string RecentInProgress => Get(nameof(RecentInProgress));
 }

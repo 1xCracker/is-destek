@@ -24,4 +24,9 @@
   <data name="InputBlockedNotice" xml:space="preserve"><value>This window cannot be controlled (for example, an administrator prompt).</value></data>
   <data name="ErrorCodeFormat" xml:space="preserve"><value>Enter the 12-digit code.</value></data>
   <data name="ErrorRelayAddress" xml:space="preserve"><value>The relay server address is invalid.</value></data>
+  <data name="HomeHint" xml:space="preserve"><value>Enter the code shown on the customer's screen to start.</value></data>
+  <data name="RecentTitle" xml:space="preserve"><value>Recent connections</value></data>
+  <data name="RecentEmpty" xml:space="preserve"><value>No connections yet. Enter the 12-digit code from the customer's screen.</value></data>
+  <data name="RecentCodeFormat" xml:space="preserve"><value>Code: •••• {0}</value></data>
+  <data name="RecentInProgress" xml:space="preserve"><value>In progress</value></data>
 </root>

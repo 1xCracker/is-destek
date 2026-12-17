@@ -4,37 +4,17 @@ using Client.Session;
 namespace Client.Consent;
 
 /// <summary>
-/// WPF side of a <see cref="ClientSession"/>: shows <see cref="ConsentWindow"/> when asked and keeps
-/// <see cref="SessionBanner"/> on screen for as long as the session is Active.
-/// Usage (Task 9): <c>var ui = new WpfSessionUi(Dispatcher); var s = new ClientSession(url, ui, injector, frames); ui.Attach(s);</c>
+/// WPF side of a <see cref="Session.ClientSession"/> for the consent prompt. The access indicator is not a
+/// separate window any more: the main screen shows its access panel with the Disconnect button while the
+/// session is Active (see <see cref="MainWindow"/>).
+/// Usage: <c>var ui = new WpfSessionUi(Dispatcher); var s = new ClientSession(url, ui, injector, frames);</c>
 /// </summary>
 public sealed class WpfSessionUi : IConsentPrompt
 {
     private readonly Dispatcher _dispatcher;
-    private SessionBanner? _banner;
 
     public WpfSessionUi(Dispatcher dispatcher)
         => _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
-
-    public void Attach(ClientSession session)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        session.StateChanged += state =>
-        {
-            if (state == ClientSessionState.Active)
-                _dispatcher.InvokeAsync(() =>
-                {
-                    if (_banner is not null || session.State == ClientSessionState.Ended) return;
-                    _banner = new SessionBanner(session.Disconnect);
-                    _banner.Show();
-                });
-        };
-        session.Ended += _ => _dispatcher.InvokeAsync(() =>
-        {
-            _banner?.CloseForSessionEnd();
-            _banner = null;
-        });
-    }
 
     public Task<ConsentDecision> RequestAsync(CancellationToken ct)
     {

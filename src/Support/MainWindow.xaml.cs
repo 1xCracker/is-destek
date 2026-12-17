@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -28,8 +29,12 @@ public partial class MainWindow : Window
     private readonly RemoteViewer _viewer = new();
     private readonly DispatcherTimer _noticeTimer;
     private readonly HeldInput _held = new();   // buttons/keys held remotely (released on capture/focus loss)
+    private readonly RecentSessionStore _recent = RecentSessionStore.Default();   // last four digits + outcome only
     private SupportSession? _session;
+    private Guid? _currentRecent;   // the recent-list entry of the connection in progress
     private bool _shutDown;
+
+    private sealed record RecentRow(string Title, string Subtitle);
 
     public MainWindow(RelayAddress relay)
     {
@@ -38,6 +43,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         Title = Strings.AppTitle;
         CodeLabelText.Text = Strings.CodeLabel;
+        HomeTitleText.Text = Strings.AppTitle;
+        HomeHintText.Text = Strings.HomeHint;
+        RecentTitleText.Text = Strings.RecentTitle;
+        RecentEmptyText.Text = Strings.RecentEmpty;
+        RefreshRecent();
+        UpdateHome();
         ConnectButton.Content = Strings.Connect;
         DisconnectButton.Content = Strings.Disconnect;
         _noticeTimer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = NoticeDuration };
@@ -76,6 +87,7 @@ public partial class MainWindow : Window
         {
             if (_session != session) return;
             RemoteImage.Source = _viewer.EnsureCanvas(size);   // size already bounded by the session
+            UpdateHome();
         });
         // Runs on the session's receive loop: decoding here gives natural back-pressure; only the pixel copy
         // is posted to the UI thread. The viewer clips or drops every tile (R3).
@@ -95,6 +107,8 @@ public partial class MainWindow : Window
             ShowStatus(Strings.ErrorCodeFormat, error: true);
             return;
         }
+        _currentRecent = _recent.Start(normalized[^4..], DateTimeOffset.UtcNow);
+        RefreshRecent();
         Render();
     }
 
@@ -114,7 +128,14 @@ public partial class MainWindow : Window
         _session = null;
         _held.Clear();
         RemoteImage.Source = null;
+        UpdateHome();
         _viewer.Dispose();
+        if (_currentRecent is { } recentId)
+        {
+            _recent.Finish(recentId, reason);
+            _currentRecent = null;
+            RefreshRecent();
+        }
         ShowStatus(SupportEndText.For(reason), error: reason is not (SupportEndReason.LocalDisconnect
             or SupportEndReason.Cancelled or SupportEndReason.PeerLeft));
         ConnectButton.IsEnabled = !_shutDown;
@@ -140,6 +161,7 @@ public partial class MainWindow : Window
         }
         _session = null;
         RemoteImage.Source = null;
+        UpdateHome();
         _viewer.Dispose();
     }
 
@@ -147,6 +169,27 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         if (!e.Cancel) ShutdownSession();
+    }
+
+    // ---------------- start screen and recent connections ----------------
+
+    /// <summary>The start screen (recent connections) shows until a remote screen arrives; the view replaces it then.</summary>
+    private void UpdateHome()
+    {
+        bool remote = RemoteImage.Source is not null;
+        ViewArea.Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
+        HomePanel.Visibility = remote ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void RefreshRecent()
+    {
+        var rows = _recent.Load()
+            .Select(e => new RecentRow(
+                e.Outcome is { } reason ? SupportEndText.For(reason) : Strings.RecentInProgress,
+                $"{e.StartedAt.ToLocalTime():g}    {string.Format(CultureInfo.CurrentUICulture, Strings.RecentCodeFormat, e.CodeTail)}"))
+            .ToList();
+        RecentList.ItemsSource = rows;
+        RecentEmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------------- rendering ----------------
@@ -173,7 +216,7 @@ public partial class MainWindow : Window
     private void ShowStatus(string text, bool error)
     {
         StatusText.Text = text;
-        StatusText.Foreground = error ? Brushes.Firebrick : Brushes.Black;
+        StatusText.Foreground = error ? (Brush)FindResource("DangerBrush") : (Brush)FindResource("InkBrush");
     }
 
     private void ShowNotice(string text)

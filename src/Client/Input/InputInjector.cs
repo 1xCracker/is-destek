@@ -4,7 +4,8 @@ using Shared;
 
 namespace Client.Input;
 
-public enum InjectionResult { Injected, NotAllowed, Blocked, Rejected }
+/// <summary>LocalBusy: the customer is using their own mouse/keyboard, so remote input is paused (not an error).</summary>
+public enum InjectionResult { Injected, NotAllowed, Blocked, Rejected, LocalBusy }
 
 /// <summary>Details of a blocked injection; LastError is the Win32 error right after SendInput returned 0.</summary>
 public sealed record InjectionBlockedInfo(InputEvent Event, int LastError);
@@ -18,9 +19,14 @@ public sealed record InjectionBlockedInfo(InputEvent Event, int LastError);
 public sealed class InputInjector
 {
     private readonly Func<NativeInput[], (int Sent, int Error)> _send;
+    private readonly LocalInputPriority _priority;
 
-    public InputInjector() : this(Native.Send) { }
-    internal InputInjector(Func<NativeInput[], (int Sent, int Error)> send) => _send = send;
+    public InputInjector() : this(Native.Send, LocalInputPriority.Shared) { }
+    internal InputInjector(Func<NativeInput[], (int Sent, int Error)> send, LocalInputPriority? priority = null)
+    {
+        _send = send;
+        _priority = priority ?? LocalInputPriority.Shared;
+    }
 
     // HeldState: updated only by successful injections, cleared by ReleaseAll.
     private readonly object _heldGate = new();
@@ -90,6 +96,7 @@ public sealed class InputInjector
         ArgumentNullException.ThrowIfNull(isControlAllowed);
         if (!isControlAllowed()) return InjectionResult.NotAllowed;
         ArgumentNullException.ThrowIfNull(e);
+        if (_priority.IsLocalBusy(DateTimeOffset.UtcNow)) { ReleaseAll(); return InjectionResult.LocalBusy; }
         var inputs = Build(e, monitorBounds);
         if (inputs.Length == 0) return InjectionResult.Rejected;
         int sent, err;
@@ -100,6 +107,9 @@ public sealed class InputInjector
         lock (_heldGate)
         {
             if (!isControlAllowed()) return InjectionResult.NotAllowed;
+            // Authoritative local-priority check, under the same gate: the customer may have started moving
+            // the mouse after the cheap check above. Anything held so far is released, never left down.
+            if (_priority.IsLocalBusy(DateTimeOffset.UtcNow)) { ReleaseAll(); return InjectionResult.LocalBusy; }
             (sent, err) = _send(inputs);
             if (sent > 0) TrackHeld(e);
         }

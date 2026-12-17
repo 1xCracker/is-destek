@@ -7,7 +7,7 @@
   <data name="CodeLabel" xml:space="preserve"><value>Oturum kodu</value></data>
   <data name="Connect" xml:space="preserve"><value>Bağlan</value></data>
   <data name="ConsentPrompt" xml:space="preserve"><value>Bir destek uzmanı ekranınızı görmek ve kontrol etmek istiyor. İzin veriyor musunuz?</value></data>
-  <data name="Disconnect" xml:space="preserve"><value>Bağlantıyı kes</value></data>
+  <data name="Disconnect" xml:space="preserve"><value>Bağlantıyı sonlandır</value></data>
   <data name="AccessOn" xml:space="preserve"><value>Uzaktan erişim etkin</value></data>
   <data name="ErrorCodeInvalid" xml:space="preserve"><value>Kod geçersiz.</value></data>
   <data name="ErrorCodeUsed" xml:space="preserve"><value>Bu kod daha önce kullanılmış.</value></data>
