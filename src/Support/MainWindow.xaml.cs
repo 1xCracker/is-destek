@@ -27,9 +27,13 @@ public partial class MainWindow : Window
 {
     private static readonly TimeSpan ShutdownWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan NoticeDuration = TimeSpan.FromSeconds(4);
+    // The customer's side pauses remote input for about a second after their own input and reports it at most once
+    // a second, so the paused look is held a little longer than that and refreshed while the reports arrive.
+    private static readonly TimeSpan PausedLook = TimeSpan.FromSeconds(1.5);
 
     private readonly Uri? _relayUrl;   // null: the configured relay address is malformed; nothing connects
     private readonly DispatcherTimer _noticeTimer;
+    private readonly DispatcherTimer _pausedLookTimer;
     private readonly RecentSessionStore _recent = RecentSessionStore.Default();   // last four digits + outcome only
     private readonly List<ConnectionTab> _tabs = new();
     private ConnectionTab? _active;   // the tab shown and controlled; null: the start screen
@@ -55,6 +59,8 @@ public partial class MainWindow : Window
         public IReadOnlyList<DrawingRectangle> Screens { get; set; } = Array.Empty<DrawingRectangle>();
         public int SelectedScreen { get; set; }
         public bool Removed { get; set; }   // ended or shut down: session events are ignored from now on
+        public DateTime PausedUntil { get; set; }   // the customer is using their own input until then
+        public bool Paused => DateTime.UtcNow < PausedUntil;
     }
 
     public MainWindow(RelayAddress relay)
@@ -76,6 +82,9 @@ public partial class MainWindow : Window
         DisconnectButton.Content = Strings.Disconnect;
         _noticeTimer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = NoticeDuration };
         _noticeTimer.Tick += (_, _) => { _noticeTimer.Stop(); NoticeText.Visibility = Visibility.Collapsed; };
+        _pausedLookTimer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = TimeSpan.FromMilliseconds(200) };
+        _pausedLookTimer.Tick += (_, _) => ApplyPausedLook();
+        _pausedLookTimer.Start();
         if (_relayUrl is null) ShowStatus(Strings.ErrorRelayAddress, error: true);
         Loaded += (_, _) => CodeBox.Focus();
     }
@@ -148,7 +157,14 @@ public partial class MainWindow : Window
         // is posted to the UI thread. The viewer clips or drops every tile.
         s.TileReceived += (rect, jpeg) => OnTile(tab, rect, jpeg);
         s.InputBlocked += () => Dispatcher.InvokeAsync(() => { if (_active == tab) ShowNotice(Strings.InputBlockedNotice); });
-        s.InputPaused += () => Dispatcher.InvokeAsync(() => { if (_active == tab) ShowNotice(Strings.InputPausedNotice); });
+        s.InputPaused += () => Dispatcher.InvokeAsync(() =>
+        {
+            if (tab.Removed) return;
+            tab.PausedUntil = DateTime.UtcNow + PausedLook;
+            if (_active != tab) return;
+            ShowNotice(Strings.InputPausedNotice);
+            ApplyPausedLook();
+        });
         s.Ended += reason => Dispatcher.InvokeAsync(() => OnEnded(tab, reason));
     }
 
@@ -206,7 +222,19 @@ public partial class MainWindow : Window
         RebuildTabs();
         RebuildScreens();
         UpdateHome();
+        ApplyPausedLook();
         Render();
+    }
+
+    /// <summary>While the active customer uses their own mouse or keyboard: faded screen and a "not allowed" pointer,
+    /// because remote clicks and keys are not delivered during the pause.</summary>
+    private void ApplyPausedLook()
+    {
+        bool paused = _active is not null && _active.Paused;
+        var cursor = paused ? Cursors.No : null;
+        if (!ReferenceEquals(ViewArea.Cursor, cursor)) ViewArea.Cursor = cursor;
+        double opacity = paused ? 0.45 : 1.0;
+        if (RemoteImage.Opacity != opacity) RemoteImage.Opacity = opacity;
     }
 
     private void RebuildTabs()
@@ -287,6 +315,7 @@ public partial class MainWindow : Window
         if (_shutDown) return;
         _shutDown = true;
         _noticeTimer.Stop();
+        _pausedLookTimer.Stop();
         var tabs = _tabs.ToList();
         foreach (var tab in tabs) tab.Session.Disconnect();
         // The sessions run on the thread pool and only post (never block on) the dispatcher: safe to wait.
@@ -376,7 +405,7 @@ public partial class MainWindow : Window
         session = _active?.Session!;
         remote = default;
         view = new DrawingSize((int)Math.Round(ViewArea.ActualWidth), (int)Math.Round(ViewArea.ActualHeight));
-        if (_active is null || !_active.Session.ControlAllowed || _active.Session.RemoteSize is not { } r) return false;
+        if (_active is null || _active.Paused || !_active.Session.ControlAllowed || _active.Session.RemoteSize is not { } r) return false;
         if (view.Width <= 0 || view.Height <= 0) return false;
         remote = r;
         return true;
