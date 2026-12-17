@@ -21,7 +21,7 @@ public sealed record MonitorInfo(int Index, string DeviceName, Rectangle Bounds,
 /// When duplication is lost (DXGI_ERROR_ACCESS_LOST: mode change, secure desktop, UAC prompt,
 /// fullscreen switch) the duplication is recreated on the next call.
 /// </summary>
-public sealed class ScreenCapturer : IDisposable
+public sealed class ScreenCapturer : ICaptureSource
 {
     private static readonly FeatureLevel[] FeatureLevels =
         { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0 };
@@ -37,6 +37,13 @@ public sealed class ScreenCapturer : IDisposable
 
     /// <summary>Monitor bounds in virtual-desktop physical pixels (from DXGI_OUTPUT_DESC).</summary>
     public Rectangle MonitorBounds { get; private set; }
+
+    /// <summary>
+    /// False after DXGI_ERROR_ACCESS_LOST or a failed recreation. Each <see cref="TryCaptureFrame"/>
+    /// call then makes exactly one recreation attempt; callers back off between calls
+    /// (see <see cref="CaptureLoop.UnavailableBackoff"/>).
+    /// </summary>
+    public bool IsDuplicationAvailable => _duplication is not null;
 
     /// <summary>Monitor rotation (from DXGI_OUTPUT_DESC). Frames are not de-rotated.</summary>
     public ModeRotation Rotation { get; private set; }
@@ -104,8 +111,7 @@ public sealed class ScreenCapturer : IDisposable
         if (result == Vortice.DXGI.ResultCode.AccessLost)
         {
             resource?.Dispose();
-            ReleaseDuplication();
-            TryRecreateDuplication();
+            ReleaseDuplication(); // recreated by the next call, after the caller's back-off
             return false;
         }
         result.CheckError();

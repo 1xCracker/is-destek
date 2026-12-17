@@ -36,24 +36,19 @@ public sealed class ScreenFrameSource : IFrameSource
         {
             using var capturer = new ScreenCapturer(_monitorIndex);
             bool first = true;
-            while (!ct.IsCancellationRequested)
+            await CaptureLoop.RunAsync(capturer, async (frame, dirty) =>
             {
-                if (!capturer.TryCaptureFrame(out var frame, out var dirty, 100) || frame is null) continue;
-                using (frame)
+                var full = new Rectangle(0, 0, frame.Width, frame.Height);
+                IEnumerable<Rectangle> regions = first || dirty.Length == 0 || dirty.Length > MaxRectsBeforeFullFrame
+                    ? [full]
+                    : dirty.Select(r => Rectangle.Intersect(r, full)).Where(r => r.Width > 0 && r.Height > 0);
+                first = false;
+                foreach (var r in regions)
                 {
-                    var full = new Rectangle(0, 0, frame.Width, frame.Height);
-                    IEnumerable<Rectangle> regions = first || dirty.Length == 0 || dirty.Length > MaxRectsBeforeFullFrame
-                        ? [full]
-                        : dirty.Select(r => Rectangle.Intersect(r, full)).Where(r => r.Width > 0 && r.Height > 0);
-                    first = false;
-                    foreach (var r in regions)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        await sendTile(TileFrame.Encode(r, EncodeJpeg(frame, r)), ct);
-                    }
+                    ct.ThrowIfCancellationRequested();
+                    await sendTile(TileFrame.Encode(r, EncodeJpeg(frame, r)), ct);
                 }
-            }
-            ct.ThrowIfCancellationRequested();
+            }, ct);
         }, ct);
 
     private byte[] EncodeJpeg(Bitmap frame, Rectangle r)
