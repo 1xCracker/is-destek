@@ -226,15 +226,13 @@ public partial class MainWindow : Window
         Render();
     }
 
-    /// <summary>While the active customer uses their own mouse or keyboard: faded screen and a "not allowed" pointer,
-    /// because remote clicks and keys are not delivered during the pause.</summary>
+    /// <summary>While the active customer uses their own mouse or keyboard the pointer shows "not allowed", because
+    /// remote clicks and keys are not delivered during the pause. The screen itself stays as it is.</summary>
     private void ApplyPausedLook()
     {
         bool paused = _active is not null && _active.Paused;
         var cursor = paused ? Cursors.No : null;
         if (!ReferenceEquals(ViewArea.Cursor, cursor)) ViewArea.Cursor = cursor;
-        double opacity = paused ? 0.45 : 1.0;
-        if (RemoteImage.Opacity != opacity) RemoteImage.Opacity = opacity;
     }
 
     private void RebuildTabs()
