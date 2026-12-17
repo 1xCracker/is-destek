@@ -8,7 +8,8 @@ namespace Client.Session;
 
 /// <summary>
 /// Captures one monitor with <see cref="ScreenCapturer"/> and emits JPEG <see cref="TileFrame"/>s:
-/// the whole frame first, then the changed regions DXGI reports. The capturer exists only inside
+/// the whole frame first, then the changed regions DXGI reports, each split by <see cref="FrameTiler"/>
+/// into tiles of at most 1024 px per side. The capturer exists only inside
 /// <see cref="RunAsync"/> and is disposed when it returns (cancellation stops capture).
 /// </summary>
 public sealed class ScreenFrameSource : IFrameSource
@@ -38,25 +39,26 @@ public sealed class ScreenFrameSource : IFrameSource
             bool first = true;
             await CaptureLoop.RunAsync(capturer, async (frame, dirty) =>
             {
-                var full = new Rectangle(0, 0, frame.Width, frame.Height);
-                IEnumerable<Rectangle> regions = first || dirty.Length == 0 || dirty.Length > MaxRectsBeforeFullFrame
-                    ? [full]
-                    : dirty.Select(r => Rectangle.Intersect(r, full)).Where(r => r.Width > 0 && r.Height > 0);
+                var size = new Size(frame.Width, frame.Height);
+                Rectangle[] regions = first || dirty.Length == 0 || dirty.Length > MaxRectsBeforeFullFrame
+                    ? [new Rectangle(Point.Empty, size)]
+                    : dirty;
                 first = false;
-                foreach (var r in regions)
+                // Clip to the frame and split anything over 1024 px a side so no tile nears the 4 MiB relay limit.
+                foreach (var r in regions.SelectMany(region => FrameTiler.Split(region, size)))
                 {
                     ct.ThrowIfCancellationRequested();
-                    await sendTile(TileFrame.Encode(r, EncodeJpeg(frame, r)), ct);
+                    await sendTile(TileFrame.Encode(r, EncodeJpeg(frame, r, _quality)), ct);
                 }
             }, ct);
         }, ct);
 
-    private byte[] EncodeJpeg(Bitmap frame, Rectangle r)
+    internal static byte[] EncodeJpeg(Bitmap frame, Rectangle r, long quality)
     {
         using var tile = frame.Clone(r, PixelFormat.Format24bppRgb);
         using var ms = new MemoryStream();
         using var p = new EncoderParameters(1);
-        p.Param[0] = new EncoderParameter(Encoder.Quality, _quality);
+        p.Param[0] = new EncoderParameter(Encoder.Quality, quality);
         tile.Save(ms, Jpeg, p);
         return ms.ToArray();
     }
