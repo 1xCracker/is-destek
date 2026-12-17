@@ -20,7 +20,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Support.Tests" />
     <!-- Task 11: the end-to-end suite uses the same internal seam (transport factory, routing-hash function). -->
-    <InternalsVisibleTo Include="EndToEnd" Condition="'$(Configuration)'=='Debug'" />
+    <InternalsVisibleTo Include="EndToEnd" />
   </ItemGroup>
 
 </Project>

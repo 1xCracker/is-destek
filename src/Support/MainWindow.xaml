@@ -27,6 +27,14 @@
                            FontSize="13"/>
             </Grid>
         </Border>
+        <!-- Connections as tabs (one per customer) and, when a customer has several screens, a screen switch. -->
+        <Border x:Name="TabBar" DockPanel.Dock="Top" Background="{StaticResource PaperBrush}" Padding="20,10,20,0" Visibility="Collapsed">
+            <DockPanel>
+                <StackPanel x:Name="ScreenBar" DockPanel.Dock="Right" Orientation="Horizontal"
+                            VerticalAlignment="Center" Visibility="Collapsed"/>
+                <StackPanel x:Name="TabStrip" Orientation="Horizontal"/>
+            </DockPanel>
+        </Border>
         <TextBlock x:Name="NoticeText" DockPanel.Dock="Top" Margin="20,8,20,0" FontSize="13"
                    Foreground="#9A5B00" Visibility="Collapsed"/>
 

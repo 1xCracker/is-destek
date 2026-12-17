@@ -49,7 +49,8 @@ public sealed class SupportSession
     private readonly Func<string, string> _hashForRouting;
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _sendGate = new(1, 1);
-    private readonly Channel<InputEvent> _input = Channel.CreateBounded<InputEvent>(
+    // Outgoing requests to the customer: remote input (dropped while control is off) and monitor selection.
+    private readonly Channel<(ChannelMessageKind Kind, byte[] Body)> _input = Channel.CreateBounded<(ChannelMessageKind Kind, byte[] Body)>(
         new BoundedChannelOptions(InputQueueCapacity) { FullMode = BoundedChannelFullMode.Wait, SingleWriter = false, SingleReader = false });
     private readonly TaskCompletionSource _secured = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _accessLock = new();
@@ -102,6 +103,9 @@ public sealed class SupportSession
     /// <summary>A decoded tile header and its JPEG. Not bound-checked: the consumer must clamp (R3, <see cref="RemoteViewer.PlanTile"/>).</summary>
     public event Action<Rectangle, byte[]>? TileReceived;
 
+    /// <summary>The monitors the customer can share, in order; the index is what <see cref="SelectMonitor"/> takes.</summary>
+    public event Action<ChannelMessage.MonitorListInfo>? MonitorListReceived;
+
     /// <summary>The customer side could not inject the last input (UAC / secure desktop).</summary>
     public event Action? InputBlocked;
 
@@ -143,7 +147,14 @@ public sealed class SupportSession
         try { InputEvent.Parse(e.Serialize()); }
         catch (FormatException ex) { throw new ArgumentException("Input event is not valid on the wire.", nameof(e), ex); }
         if (!_control || _ended) return;
-        _input.Writer.TryWrite(e);   // full queue: dropped
+        _input.Writer.TryWrite((ChannelMessageKind.Input, e.Serialize()));   // full queue: dropped
+    }
+
+    /// <summary>Asks the customer to share another monitor (its MonitorList index). Ignored after the session ends.</summary>
+    public void SelectMonitor(int index)
+    {
+        if (_ended) return;
+        _input.Writer.TryWrite((ChannelMessageKind.SelectMonitor, ChannelMessage.SelectMonitorBody(index)));
     }
 
     /// <summary>Ends the session now: view/control are cleared synchronously, then Close is sent if the channel is up.</summary>
@@ -315,6 +326,12 @@ public sealed class SupportSession
                 if (body.Length != 0) return false;
                 try { InputBlocked?.Invoke(); } catch { }
                 return true;
+            case ChannelMessageKind.MonitorList:
+            {
+                var info = ChannelMessage.DecodeMonitorList(body);   // FormatException: protocol error
+                try { MonitorListReceived?.Invoke(info); } catch { }
+                return true;
+            }
             case ChannelMessageKind.InputPaused:
                 if (body.Length != 0) return false;
                 try { InputPaused?.Invoke(); } catch { }
@@ -328,10 +345,10 @@ public sealed class SupportSession
     {
         try
         {
-            await foreach (var e in _input.Reader.ReadAllAsync(token))
+            await foreach (var (kind, body) in _input.Reader.ReadAllAsync(token))
             {
-                if (!_control || _ended) continue;   // control went away while queued: dropped
-                await SendSecureAsync(transport, channel, ChannelMessageKind.Input, e.Serialize(), token);
+                if (kind == ChannelMessageKind.Input && (!_control || _ended)) continue;   // control went away while queued: dropped
+                await SendSecureAsync(transport, channel, kind, body, token);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -418,9 +435,13 @@ public sealed class SupportSession
         if (changed) { try { AccessChanged?.Invoke(false, false); } catch { } }
     }
 
+    /// <summary>Drops queued remote input; monitor selection requests are kept.</summary>
     private void DrainInput()
     {
-        while (_input.Reader.TryRead(out _)) { }
+        var keep = new List<(ChannelMessageKind Kind, byte[] Body)>();
+        while (_input.Reader.TryRead(out var item))
+            if (item.Kind != ChannelMessageKind.Input) keep.Add(item);
+        foreach (var item in keep) _input.Writer.TryWrite(item);
     }
 
     private void SetState(SupportSessionState s)

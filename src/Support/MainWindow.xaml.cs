@@ -1,11 +1,12 @@
 ﻿using System.ComponentModel;
-using Shared.Transport;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Shared;
+using Shared.Transport;
 using Support.Session;
 using Support.Viewer;
 using DrawingRectangle = System.Drawing.Rectangle;
@@ -16,10 +17,11 @@ namespace Support;
 
 /// <summary>
 /// Supporter main screen: type the customer's code, connect, watch the remote screen and, when the customer
-/// granted control, send mouse and keyboard input. All protocol and gate logic lives in
-/// <see cref="SupportSession"/> and <see cref="RemoteViewer"/> (unit-tested); this class only wires the UI.
-/// Everything here runs on the UI thread; session events are marshalled with the dispatcher.
-/// The code is never displayed back or logged once connecting starts; the hash never reaches the UI (R2, R6).
+/// granted control, send mouse and keyboard input. Several customers can be connected at once; each one is a
+/// tab with its own session, bitmap and held input, and the active tab is the one shown and controlled.
+/// All protocol and gate logic lives in <see cref="SupportSession"/> and <see cref="RemoteViewer"/> (unit-tested);
+/// this class only wires the UI. Everything here runs on the UI thread; session events are marshalled with the
+/// dispatcher. The code is never displayed back or logged once connecting starts; the hash never reaches the UI.
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -27,15 +29,33 @@ public partial class MainWindow : Window
     private static readonly TimeSpan NoticeDuration = TimeSpan.FromSeconds(4);
 
     private readonly Uri? _relayUrl;   // null: the configured relay address is malformed; nothing connects
-    private readonly RemoteViewer _viewer = new();
     private readonly DispatcherTimer _noticeTimer;
-    private readonly HeldInput _held = new();   // buttons/keys held remotely (released on capture/focus loss)
     private readonly RecentSessionStore _recent = RecentSessionStore.Default();   // last four digits + outcome only
-    private SupportSession? _session;
-    private Guid? _currentRecent;   // the recent-list entry of the connection in progress
+    private readonly List<ConnectionTab> _tabs = new();
+    private ConnectionTab? _active;   // the tab shown and controlled; null: the start screen
     private bool _shutDown;
 
     private sealed record RecentRow(string Title, string Subtitle);
+
+    /// <summary>One customer connection: its session, its own bitmap and held input, and its screens.</summary>
+    private sealed class ConnectionTab
+    {
+        public ConnectionTab(SupportSession session, string codeTail)
+        {
+            Session = session;
+            CodeTail = codeTail;
+        }
+
+        public SupportSession Session { get; }
+        public string CodeTail { get; }
+        public Guid? RecentId { get; set; }   // the recent-list entry of this connection
+        public RemoteViewer Viewer { get; } = new();
+        public HeldInput Held { get; } = new();   // buttons/keys held remotely (released on leaving the tab)
+        public ImageSource? Canvas { get; set; }
+        public IReadOnlyList<DrawingRectangle> Screens { get; set; } = Array.Empty<DrawingRectangle>();
+        public int SelectedScreen { get; set; }
+        public bool Removed { get; set; }   // ended or shut down: session events are ignored from now on
+    }
 
     public MainWindow(RelayAddress relay)
     {
@@ -49,6 +69,8 @@ public partial class MainWindow : Window
         RecentTitleText.Text = Strings.RecentTitle;
         RecentEmptyText.Text = Strings.RecentEmpty;
         RefreshRecent();
+        RebuildTabs();
+        RebuildScreens();
         UpdateHome();
         ConnectButton.Content = Strings.Connect;
         DisconnectButton.Content = Strings.Disconnect;
@@ -67,7 +89,7 @@ public partial class MainWindow : Window
 
     private void OnConnect(object sender, RoutedEventArgs e)
     {
-        if (_session is not null || _shutDown) return;
+        if (_shutDown) return;
         if (_relayUrl is null) { ShowStatus(Strings.ErrorRelayAddress, error: true); return; }
 
         string normalized = SessionCode.Normalize(CodeBox.Text);
@@ -77,27 +99,8 @@ public partial class MainWindow : Window
         try { session = new SupportSession(_relayUrl); }
         catch (ArgumentException) { ShowStatus(Strings.ErrorRelayAddress, error: true); return; }
 
-        session.StateChanged += _ => Dispatcher.InvokeAsync(() => { if (_session == session) Render(); });
-        session.AccessChanged += (_, control) => Dispatcher.InvokeAsync(() =>
-        {
-            if (_session != session) return;
-            if (!control) _held.Clear();   // nothing can be sent any more
-            Render();
-        });
-        session.ScreenInfoReceived += size => Dispatcher.InvokeAsync(() =>
-        {
-            if (_session != session) return;
-            RemoteImage.Source = _viewer.EnsureCanvas(size);   // size already bounded by the session
-            UpdateHome();
-        });
-        // Runs on the session's receive loop: decoding here gives natural back-pressure; only the pixel copy
-        // is posted to the UI thread. The viewer clips or drops every tile (R3).
-        session.TileReceived += (rect, jpeg) => OnTile(session, rect, jpeg);
-        session.InputBlocked += () => Dispatcher.InvokeAsync(() => { if (_session == session) ShowNotice(Strings.InputBlockedNotice); });
-        session.InputPaused += () => Dispatcher.InvokeAsync(() => { if (_session == session) ShowNotice(Strings.InputPausedNotice); });
-        session.Ended += reason => Dispatcher.InvokeAsync(() => OnEnded(session, reason));
-
-        _session = session;
+        var tab = new ConnectionTab(session, normalized[^4..]);
+        WireSession(tab);
         CodeBox.Clear();   // the code is not kept on screen once used
         try
         {
@@ -105,66 +108,203 @@ public partial class MainWindow : Window
         }
         catch (ArgumentException)
         {
-            _session = null;
             ShowStatus(Strings.ErrorCodeFormat, error: true);
             return;
         }
-        _currentRecent = _recent.Start(normalized[^4..], DateTimeOffset.UtcNow);
+        _tabs.Add(tab);
+        tab.RecentId = _recent.Start(tab.CodeTail, DateTimeOffset.UtcNow);
         RefreshRecent();
+        SetActive(tab);
+    }
+
+    private void OnDisconnect(object sender, RoutedEventArgs e) => _active?.Session.Disconnect();
+
+    /// <summary>Session events for one tab. Every handler runs on the dispatcher and ignores a removed tab.</summary>
+    private void WireSession(ConnectionTab tab)
+    {
+        var s = tab.Session;
+        s.StateChanged += _ => Dispatcher.InvokeAsync(() => { if (!tab.Removed) Render(); });
+        s.AccessChanged += (_, control) => Dispatcher.InvokeAsync(() =>
+        {
+            if (tab.Removed) return;
+            if (!control) tab.Held.Clear();   // nothing can be sent any more
+            Render();
+        });
+        s.ScreenInfoReceived += size => Dispatcher.InvokeAsync(() =>
+        {
+            if (tab.Removed) return;
+            tab.Canvas = tab.Viewer.EnsureCanvas(size);   // size already bounded by the session
+            if (_active == tab) RemoteImage.Source = tab.Canvas;
+            UpdateHome();
+        });
+        s.MonitorListReceived += info => Dispatcher.InvokeAsync(() =>
+        {
+            if (tab.Removed) return;
+            tab.Screens = info.Screens;
+            tab.SelectedScreen = info.Current;
+            if (_active == tab) RebuildScreens();
+        });
+        // Runs on the session's receive loop: decoding here gives natural back-pressure; only the pixel copy
+        // is posted to the UI thread. The viewer clips or drops every tile.
+        s.TileReceived += (rect, jpeg) => OnTile(tab, rect, jpeg);
+        s.InputBlocked += () => Dispatcher.InvokeAsync(() => { if (_active == tab) ShowNotice(Strings.InputBlockedNotice); });
+        s.InputPaused += () => Dispatcher.InvokeAsync(() => { if (_active == tab) ShowNotice(Strings.InputPausedNotice); });
+        s.Ended += reason => Dispatcher.InvokeAsync(() => OnEnded(tab, reason));
+    }
+
+    private void OnTile(ConnectionTab tab, DrawingRectangle rect, byte[] jpeg)
+    {
+        if (tab.Session.RemoteSize is not { } canvas) return;   // no ScreenInfo yet: nothing to draw on
+        var decoded = RemoteViewer.DecodeTile(rect, jpeg, canvas);
+        if (decoded is null) return;
+        Dispatcher.InvokeAsync(() => { if (!tab.Removed) tab.Viewer.Apply(decoded); });
+    }
+
+    private void OnEnded(ConnectionTab tab, SupportEndReason reason)
+    {
+        if (tab.Removed) return;
+        tab.Removed = true;
+        _tabs.Remove(tab);
+        tab.Held.Clear();
+        tab.Viewer.Dispose();
+        if (tab.RecentId is { } recentId)
+        {
+            _recent.Finish(recentId, reason);
+            tab.RecentId = null;
+        }
+        RefreshRecent();
+
+        bool wasActive = _active == tab;
+        if (wasActive)
+        {
+            _active = null;   // nothing to release on a session that is already gone
+            SetActive(_tabs.Count > 0 ? _tabs[^1] : null);
+        }
+        else
+        {
+            RebuildTabs();
+        }
+
+        string text = SupportEndText.For(reason);
+        if (_tabs.Count == 0)
+            ShowStatus(text, error: reason is not (SupportEndReason.LocalDisconnect or SupportEndReason.Cancelled or SupportEndReason.PeerLeft));
+        else
+            ShowNotice(text);   // the other customers stay connected; say which one ended
+    }
+
+    // ---------------- tabs and screens ----------------
+
+    /// <summary>Shows <paramref name="tab"/> (null: the start screen). The tab being left gets its held input released.</summary>
+    private void SetActive(ConnectionTab? tab)
+    {
+        if (!ReferenceEquals(_active, tab))
+        {
+            if (_active is not null) ReleaseHeld(_active, keys: true);
+            _active = tab;
+        }
+        RemoteImage.Source = _active?.Canvas;
+        RebuildTabs();
+        RebuildScreens();
+        UpdateHome();
         Render();
     }
 
-    private void OnDisconnect(object sender, RoutedEventArgs e) => _session?.Disconnect();
-
-    private void OnTile(SupportSession session, DrawingRectangle rect, byte[] jpeg)
+    private void RebuildTabs()
     {
-        if (session.RemoteSize is not { } canvas) return;   // no ScreenInfo yet: nothing to draw on
-        var tile = RemoteViewer.DecodeTile(rect, jpeg, canvas);
-        if (tile is null) return;
-        Dispatcher.InvokeAsync(() => { if (_session == session) _viewer.Apply(tile); });
+        TabStrip.Children.Clear();
+        TabBar.Visibility = _tabs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var tab in _tabs)
+        {
+            var target = tab;
+            var title = new Button
+            {
+                Content = string.Format(CultureInfo.CurrentUICulture, Strings.RecentCodeFormat, tab.CodeTail),
+                Margin = new Thickness(0, 0, 4, 0),
+            };
+            if (tab == _active) title.Style = (Style)FindResource("PrimaryButton");
+            title.Click += (_, _) => SetActive(target);
+
+            var close = new Button
+            {
+                Content = "×",   // multiplication sign: a plain close mark
+                ToolTip = Strings.CloseTabTooltip,
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(0, 0, 12, 0),
+            };
+            close.Click += (_, _) => target.Session.Disconnect();
+
+            var pair = new StackPanel { Orientation = Orientation.Horizontal };
+            pair.Children.Add(title);
+            pair.Children.Add(close);
+            TabStrip.Children.Add(pair);
+        }
+        if (_tabs.Count > 0)
+        {
+            var add = new Button { Content = Strings.NewConnectionTab, Margin = new Thickness(0, 0, 0, 0) };
+            add.Click += (_, _) => { SetActive(null); CodeBox.Focus(); };
+            TabStrip.Children.Add(add);
+        }
     }
 
-    private void OnEnded(SupportSession session, SupportEndReason reason)
+    /// <summary>One button per customer screen, shown only when the active customer has more than one.</summary>
+    private void RebuildScreens()
     {
-        if (_session != session) return;
-        _session = null;
-        _held.Clear();
-        RemoteImage.Source = null;
-        UpdateHome();
-        _viewer.Dispose();
-        if (_currentRecent is { } recentId)
+        ScreenBar.Children.Clear();
+        var tab = _active;
+        bool show = tab is not null && tab.Screens.Count > 1;
+        ScreenBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show || tab is null) return;
+        for (int i = 0; i < tab.Screens.Count; i++)
         {
-            _recent.Finish(recentId, reason);
-            _currentRecent = null;
-            RefreshRecent();
+            var target = tab;
+            int index = i;
+            var button = new Button
+            {
+                Content = string.Format(CultureInfo.CurrentUICulture, Strings.MonitorFormat, i + 1),
+                Margin = new Thickness(6, 0, 0, 0),
+            };
+            if (i == tab.SelectedScreen) button.Style = (Style)FindResource("PrimaryButton");
+            button.Click += (_, _) => SelectScreen(target, index);
+            ScreenBar.Children.Add(button);
         }
-        ShowStatus(SupportEndText.For(reason), error: reason is not (SupportEndReason.LocalDisconnect
-            or SupportEndReason.Cancelled or SupportEndReason.PeerLeft));
-        ConnectButton.IsEnabled = !_shutDown;
-        DisconnectButton.IsEnabled = false;
-        CodeBox.IsEnabled = !_shutDown;
+    }
+
+    private void SelectScreen(ConnectionTab tab, int index)
+    {
+        if (tab.Removed || index == tab.SelectedScreen) return;
+        ReleaseHeld(tab, keys: true);   // held buttons and keys refer to the screen being left
+        tab.SelectedScreen = index;
+        tab.Session.SelectMonitor(index);   // the customer answers with ScreenInfo for the new screen
+        RebuildScreens();
     }
 
     // ---------------- shutdown (R7) ----------------
 
-    /// <summary>Disconnects (Close is sent if the channel is up), waits briefly for the transport to be disposed,
-    /// and releases the viewer bitmap. Idempotent.</summary>
+    /// <summary>Disconnects every customer (Close is sent if the channel is up), waits briefly for the transports,
+    /// and releases the viewer bitmaps. Idempotent.</summary>
     public void ShutdownSession()
     {
         if (_shutDown) return;
         _shutDown = true;
         _noticeTimer.Stop();
-        var session = _session;
-        if (session is not null)
+        var tabs = _tabs.ToList();
+        foreach (var tab in tabs) tab.Session.Disconnect();
+        // The sessions run on the thread pool and only post (never block on) the dispatcher: safe to wait.
+        foreach (var tab in tabs)
         {
-            session.Disconnect();
-            // The session runs on the thread pool and only posts (never blocks on) the dispatcher: safe to wait.
-            try { session.Completion.Wait(ShutdownWait); } catch { }
+            try { tab.Session.Completion.Wait(ShutdownWait); } catch { }
         }
-        _session = null;
+        foreach (var tab in tabs)
+        {
+            tab.Removed = true;
+            tab.Viewer.Dispose();
+        }
+        _tabs.Clear();
+        _active = null;
         RemoteImage.Source = null;
+        RebuildTabs();
+        RebuildScreens();
         UpdateHome();
-        _viewer.Dispose();
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -175,7 +315,7 @@ public partial class MainWindow : Window
 
     // ---------------- start screen and recent connections ----------------
 
-    /// <summary>The start screen (recent connections) shows until a remote screen arrives; the view replaces it then.</summary>
+    /// <summary>The start screen (recent connections) shows until the active customer's screen arrives; the view replaces it then.</summary>
     private void UpdateHome()
     {
         bool remote = RemoteImage.Source is not null;
@@ -198,12 +338,11 @@ public partial class MainWindow : Window
 
     private void Render()
     {
-        var s = _session;
-        bool running = s is not null;
-        ConnectButton.IsEnabled = !running && !_shutDown;
-        CodeBox.IsEnabled = !running && !_shutDown;
-        DisconnectButton.IsEnabled = running;
-        if (s is null) return;
+        var s = _active?.Session;
+        ConnectButton.IsEnabled = !_shutDown;   // a new customer can always be added
+        CodeBox.IsEnabled = !_shutDown;
+        DisconnectButton.IsEnabled = s is not null;
+        if (s is null) { StatusText.Text = string.Empty; return; }
         string text = s.State switch
         {
             SupportSessionState.Connecting => Strings.StatusConnecting,
@@ -231,13 +370,13 @@ public partial class MainWindow : Window
 
     // ---------------- input (R4, R5) ----------------
 
-    /// <summary>The live session if it currently allows control and the remote size is known.</summary>
+    /// <summary>The active session if it currently allows control and the remote size is known.</summary>
     private bool TryControl(out SupportSession session, out DrawingSize remote, out DrawingSize view)
     {
-        session = _session!;
+        session = _active?.Session!;
         remote = default;
         view = new DrawingSize((int)Math.Round(ViewArea.ActualWidth), (int)Math.Round(ViewArea.ActualHeight));
-        if (_session is null || !_session.ControlAllowed || _session.RemoteSize is not { } r) return false;
+        if (_active is null || !_active.Session.ControlAllowed || _active.Session.RemoteSize is not { } r) return false;
         if (view.Width <= 0 || view.Height <= 0) return false;
         remote = r;
         return true;
@@ -247,16 +386,17 @@ public partial class MainWindow : Window
     {
         var p = e.GetPosition(ViewArea);   // device-independent units, same as ActualWidth/Height
         var vp = new PointF((float)p.X, (float)p.Y);
-        var (x, y) = RemoteViewer.ToNormalized(_viewer.ToRemote(vp, view, remote), remote);
+        var (x, y) = RemoteViewer.ToNormalized(_active!.Viewer.ToRemote(vp, view, remote), remote);
         return (x, y, RemoteViewer.IsInsideImage(vp, view, remote));
     }
 
     private void OnViewMouseMove(object sender, MouseEventArgs e)
     {
         if (!TryControl(out var s, out var remote, out var view)) return;
+        var held = _active!.Held;
         var (x, y, inside) = Map(e, view, remote);
-        if (!inside && !_held.AnyButtonDown) return;   // hovering in the bars: nothing to do
-        _held.NoteMove(x, y);
+        if (!inside && !held.AnyButtonDown) return;   // hovering in the bars: nothing to do
+        held.NoteMove(x, y);
         s.SendInput(new InputEvent(InputKind.MouseMove, x, y, 0, 0, false));
     }
 
@@ -267,7 +407,7 @@ public partial class MainWindow : Window
         if (!TryControl(out var s, out var remote, out var view)) return;
         var (x, y, inside) = Map(e, view, remote);
         if (!inside) return;   // a click in a letterbox bar is not a click on the remote screen edge
-        var down = _held.ButtonDown(button, x, y);
+        var down = _active!.Held.ButtonDown(button, x, y);
         ViewArea.CaptureMouse();
         s.SendInput(down);
         e.Handled = true;
@@ -280,10 +420,10 @@ public partial class MainWindow : Window
         if (TryControl(out var s, out var remote, out var view))
         {
             var (x, y, _) = Map(e, view, remote);
-            up = _held.ButtonUp(button, x, y);
+            up = _active!.Held.ButtonUp(button, x, y);
             if (up is not null) s.SendInput(up);
         }
-        if (!_held.AnyButtonDown) ViewArea.ReleaseMouseCapture();   // the set is already updated: no double up
+        if (_active is null || !_active.Held.AnyButtonDown) ViewArea.ReleaseMouseCapture();   // the set is already updated
         if (up is not null) e.Handled = true;
     }
 
@@ -311,7 +451,8 @@ public partial class MainWindow : Window
         };
         int vk = KeyInterop.VirtualKeyFromKey(key);
         if (vk <= 0) return;
-        var ev = down ? _held.KeyDown(vk) : _held.KeyUp(vk);   // never an up without a down
+        var held = _active!.Held;
+        var ev = down ? held.KeyDown(vk) : held.KeyUp(vk);   // never an up without a down
         if (ev is not null) s.SendInput(ev);
         e.Handled = true;   // keep Tab, arrows, Alt in the remote session
     }
@@ -319,26 +460,30 @@ public partial class MainWindow : Window
     // ---------------- releasing held input ----------------
 
     /// <summary>Capture lost (another window, Alt+Tab, a system dialog): release every held button.</summary>
-    private void OnViewLostMouseCapture(object sender, MouseEventArgs e) => ReleaseHeld(keys: false);
+    private void OnViewLostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (_active is not null) ReleaseHeld(_active, keys: false);
+    }
 
     /// <summary>Keyboard focus left the view: release held keys and buttons.</summary>
-    private void OnViewLostFocus(object sender, KeyboardFocusChangedEventArgs e) => ReleaseHeld(keys: true);
+    private void OnViewLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_active is not null) ReleaseHeld(_active, keys: true);
+    }
 
     /// <summary>Window deactivated: release everything so nothing stays stuck on the customer's machine.</summary>
     protected override void OnDeactivated(EventArgs e)
     {
         base.OnDeactivated(e);
-        ReleaseHeld(keys: true);
+        if (_active is not null) ReleaseHeld(_active, keys: true);
     }
 
-    private void ReleaseHeld(bool keys)
+    /// <summary>Sends the up events for what this tab holds (the session drops them when control is off).</summary>
+    private void ReleaseHeld(ConnectionTab tab, bool keys)
     {
-        var ups = new List<InputEvent>(_held.ReleaseButtons());
-        if (keys) ups.AddRange(_held.ReleaseKeys());
-        if (ups.Count == 0) return;
-        // While control is on the ups are sent; otherwise SendInput drops them (control off: nothing is held).
-        if (TryControl(out var s, out _, out _))
-            foreach (var up in ups) s.SendInput(up);
+        var ups = new List<InputEvent>(tab.Held.ReleaseButtons());
+        if (keys) ups.AddRange(tab.Held.ReleaseKeys());
+        foreach (var up in ups) tab.Session.SendInput(up);
         if (Mouse.Captured == ViewArea) ViewArea.ReleaseMouseCapture();
     }
 

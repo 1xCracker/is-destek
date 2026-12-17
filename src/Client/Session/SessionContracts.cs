@@ -22,6 +22,15 @@ public interface IFrameSource
         remove { }
     }
 
+    /// <summary>Every monitor that can be captured, in the order the supporter's MonitorList uses. Default: just this one.</summary>
+    IReadOnlyList<Rectangle> Monitors => [MonitorBounds];
+
+    /// <summary>Index into <see cref="Monitors"/> of the captured monitor.</summary>
+    int MonitorIndex => 0;
+
+    /// <summary>Capture another monitor from now on. Default: not supported.</summary>
+    void SelectMonitor(int index) { }
+
     Task RunAsync(Func<byte[], CancellationToken, Task> sendTile, CancellationToken ct);
 }
 

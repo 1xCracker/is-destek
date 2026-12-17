@@ -90,6 +90,9 @@ public class ClientSessionTests
         public Rectangle MonitorBounds { get; } = new(0, 0, 1920, 1080);
         public int Runs;
         public bool Stopped;
+        public readonly TaskCompletionSource<int> Selected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void SelectMonitor(int index) => Selected.TrySetResult(index);
 
         public async Task RunAsync(Func<byte[], CancellationToken, Task> sendTile, CancellationToken ct)
         {
@@ -191,6 +194,10 @@ public class ClientSessionTests
         public void SendInput(InputEvent e)
             => Transport.Deliver(MessageType.Ciphertext,
                 Support!.Seal(ChannelMessage.Encode(ChannelMessageKind.Input, e.Serialize())));
+
+        public void SendSelectMonitor(int index)
+            => Transport.Deliver(MessageType.Ciphertext,
+                Support!.Seal(ChannelMessage.Encode(ChannelMessageKind.SelectMonitor, ChannelMessage.SelectMonitorBody(index))));
 
         public async Task<InjectionResult> NextProcessedAsync()
         {
@@ -359,12 +366,19 @@ public class ClientSessionTests
         var (k1, info) = await h.NextSecureAsync();
         Assert.Equal(ChannelMessageKind.ScreenInfo, k1);
         Assert.Equal(new Size(1920, 1080), ChannelMessage.DecodeScreenInfo(info));
-        var (k2, _) = await h.NextSecureAsync();
-        Assert.Equal(ChannelMessageKind.Tile, k2);
+        var (k2, monitors) = await h.NextSecureAsync();
+        Assert.Equal(ChannelMessageKind.MonitorList, k2);
+        Assert.Equal(0, ChannelMessage.DecodeMonitorList(monitors).Current);
+        var (k3, _) = await h.NextSecureAsync();
+        Assert.Equal(ChannelMessageKind.Tile, k3);
 
         h.SendInput(KeyA);
         Assert.Equal(InjectionResult.NotAllowed, await h.NextProcessedAsync());
         Assert.Empty(h.Injected);
+
+        // Viewing allows switching the captured screen; it never injects anything.
+        h.SendSelectMonitor(0);
+        Assert.Equal(0, await h.Frames.Selected.Task.WaitAsync(Timeout));
 
         h.Session.Disconnect();
         await h.FinishAsync();

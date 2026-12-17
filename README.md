@@ -14,6 +14,10 @@ Windows için, teknik destek amaçlı bir uzaktan masaüstü uygulaması. Müşt
 
 **Yerel öncelik:** Müşteri kendi fare veya klavyesini kullanırsa uzak giriş 1 saniye duraklatılır. Müşteri boşta kalınca destek kontrolü yeniden alabilir.
 
+**Birden fazla müşteri:** Destek penceresinde her bağlantı üst şeritte kendi sekmesinde durur. Yeni bir kod girildiğinde o müşteri eklenir, öncekiler bağlı kalır. Bir sekmeye tıklayınca o müşterinin ekranı gösterilir ve kontrol ona geçer; geçişte basılı kalan tuşlar ve fare düğmeleri önceki müşteriye bırakılır. Sekmenin × düğmesi yalnızca o bağlantıyı kapatır.
+
+**Birden fazla ekran:** Müşterinin birden fazla ekranı varsa, aktif müşterinin sekme şeridinin sağında "Ekran 1", "Ekran 2" gibi düğmeler çıkar. Seçilen ekran müşteri tarafında yakalanır ve görüntü o ekrana göre yeniden gönderilir. Fare ve klavye girişi de seçili ekrana gider. Ekran seçimi için müşterinin görüntüleme izni olmalıdır.
+
 ## Proje yapısı
 
 | Klasör | Ne içerir |

@@ -149,6 +149,8 @@ public sealed class ClientSession
             {
                 await SendSecureAsync(transport, channel, ChannelMessageKind.ScreenInfo,
                     ChannelMessage.ScreenInfoBody(_frames.MonitorBounds.Size), token);
+                await SendSecureAsync(transport, channel, ChannelMessageKind.MonitorList,
+                    ChannelMessage.MonitorListBody(_frames.Monitors.Take(ChannelMessage.MaxMonitors).ToList(), _frames.MonitorIndex), token);
                 var t = transport; var c = channel;
                 _frames.MonitorBoundsChanged += _ => Volatile.Write(ref _screenInfoPending, 1);
                 captureTask = Task.Run(() => CaptureLoopAsync(t, c, token), CancellationToken.None);
@@ -220,6 +222,12 @@ public sealed class ClientSession
                 }
 
                 var (kind, body) = ChannelMessage.Decode(channel.Open(env.Payload));
+                if (kind == ChannelMessageKind.SelectMonitor)
+                {
+                    int index = ChannelMessage.DecodeSelectMonitor(body);   // FormatException: protocol error
+                    if (Access.ViewAllowed && index < _frames.Monitors.Count) _frames.SelectMonitor(index);
+                    continue;
+                }
                 if (kind != ChannelMessageKind.Input) { End(SessionEndReason.ProtocolError); return; }
                 await HandleInputAsync(transport, channel, InputEvent.Parse(body), token);
             }

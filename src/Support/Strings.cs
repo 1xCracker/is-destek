@@ -37,4 +37,7 @@ public static class Strings
     public static string RecentCodeFormat => Get(nameof(RecentCodeFormat));
     public static string RecentInProgress => Get(nameof(RecentInProgress));
     public static string InputPausedNotice => Get(nameof(InputPausedNotice));
+    public static string NewConnectionTab => Get(nameof(NewConnectionTab));
+    public static string MonitorFormat => Get(nameof(MonitorFormat));
+    public static string CloseTabTooltip => Get(nameof(CloseTabTooltip));
 }

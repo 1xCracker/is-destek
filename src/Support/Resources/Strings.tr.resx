@@ -30,4 +30,7 @@
   <data name="RecentCodeFormat" xml:space="preserve"><value>Kod: •••• {0}</value></data>
   <data name="RecentInProgress" xml:space="preserve"><value>Devam ediyor</value></data>
   <data name="InputPausedNotice" xml:space="preserve"><value>Müşteri kendi bilgisayarını kullanıyor. Uzak kontrol kısa süre duraklatıldı.</value></data>
+  <data name="NewConnectionTab" xml:space="preserve"><value>Yeni bağlantı</value></data>
+  <data name="MonitorFormat" xml:space="preserve"><value>Ekran {0}</value></data>
+  <data name="CloseTabTooltip" xml:space="preserve"><value>Bu müşterinin bağlantısını kapat</value></data>
 </root>
