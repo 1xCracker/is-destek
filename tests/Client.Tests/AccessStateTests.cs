@@ -53,6 +53,22 @@ public class AccessStateTests
     }
 
     [Fact]
+    public void Revoke_view_also_clears_control()
+    {
+        var s = new AccessState();
+        s.Grant(AccessKind.View);
+        s.Grant(AccessKind.Control);
+        int changes = 0;
+        bool controlSeenInHandler = true;
+        s.Changed += () => { changes++; controlSeenInHandler = s.ControlAllowed; };
+        s.Revoke(AccessKind.View);
+        Assert.False(s.ViewAllowed);
+        Assert.False(s.ControlAllowed);
+        Assert.Equal(1, changes);
+        Assert.False(controlSeenInHandler);
+    }
+
+    [Fact]
     public void Close_clears_and_blocks_any_later_grant()
     {
         var s = new AccessState();

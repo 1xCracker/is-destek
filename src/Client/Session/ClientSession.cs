@@ -230,9 +230,10 @@ public sealed class ClientSession
 
     private async Task HandleInputAsync(IRelayTransport transport, SecureChannel channel, InputEvent e, CancellationToken token)
     {
-        // Ruling G: the single injection path; consent is read live, never cached.
-        var result = _injector.TryInject(e, _frames.MonitorBounds, Access.ControlAllowed);
-        // Control may have been revoked while this event was being injected: release again.
+        // Ruling G: the single injection path; consent is read live (and re-read under the injector's
+        // held-input gate right before SendInput), never cached.
+        var result = _injector.TryInject(e, _frames.MonitorBounds, () => Access.ControlAllowed);
+        // Belt and braces: if control went off around this event, release anything held.
         if (!Access.ControlAllowed) _injector.ReleaseAll();
         try { InputProcessed?.Invoke(result); } catch { }
         if (result == InjectionResult.Blocked)
@@ -317,9 +318,9 @@ public sealed class ClientSession
             if (_liveChannel is null) return;   // channel torn down
             byte flags = flagsOverride ?? ChannelMessage.AccessBody(Access.ViewAllowed, Access.ControlAllowed)[0];
             if (flags == _lastAccessFlags) return;
-            _lastAccessFlags = flags;
             byte[] record = channel.Seal(ChannelMessage.Encode(ChannelMessageKind.Access, [flags]));
             await transport.SendAsync(new Envelope(MessageType.Ciphertext, "", record).Serialize(), token);
+            _lastAccessFlags = flags;   // only after a successful send, so a failed one is retried on the next change
         }
         finally { _sendGate.Release(); }
     }

@@ -23,9 +23,9 @@ public class InputInjectorReleaseTests
     public void ReleaseAll_sends_up_for_each_held_button_and_key_exactly_once()
     {
         var (inj, sent) = Make();
-        inj.TryInject(Button(0, true), Mon, true);
-        inj.TryInject(Key(0x41, true), Mon, true);
-        inj.TryInject(Key(0x0D, true, ext: true), Mon, true); // numpad Enter
+        inj.TryInject(Button(0, true), Mon, () => true);
+        inj.TryInject(Key(0x41, true), Mon, () => true);
+        inj.TryInject(Key(0x0D, true, ext: true), Mon, () => true); // numpad Enter
         Assert.Equal(3, inj.HeldCount);
         sent.Clear();
 
@@ -44,7 +44,7 @@ public class InputInjectorReleaseTests
     public void ReleaseAll_twice_sends_nothing_the_second_time()
     {
         var (inj, sent) = Make();
-        inj.TryInject(Button(1, true), Mon, true);
+        inj.TryInject(Button(1, true), Mon, () => true);
         inj.ReleaseAll();
         sent.Clear();
         Assert.Equal(0, inj.ReleaseAll());
@@ -63,10 +63,10 @@ public class InputInjectorReleaseTests
     public void Supporter_release_removes_from_held_state()
     {
         var (inj, sent) = Make();
-        inj.TryInject(Button(1, true), Mon, true);
-        inj.TryInject(Button(1, false), Mon, true);
-        inj.TryInject(Key(0x41, true), Mon, true);
-        inj.TryInject(Key(0x41, false), Mon, true);
+        inj.TryInject(Button(1, true), Mon, () => true);
+        inj.TryInject(Button(1, false), Mon, () => true);
+        inj.TryInject(Key(0x41, true), Mon, () => true);
+        inj.TryInject(Key(0x41, false), Mon, () => true);
         sent.Clear();
         Assert.Equal(0, inj.HeldCount);
         Assert.Equal(0, inj.ReleaseAll());
@@ -77,13 +77,40 @@ public class InputInjectorReleaseTests
     public void Only_successful_injections_update_held_state()
     {
         var (inj, _) = Make(() => 0); // SendInput blocked
-        inj.TryInject(Button(0, true), Mon, true);
-        inj.TryInject(Key(0x41, true), Mon, true);
+        inj.TryInject(Button(0, true), Mon, () => true);
+        inj.TryInject(Key(0x41, true), Mon, () => true);
         Assert.Equal(0, inj.HeldCount);
 
         var (inj2, _) = Make();
-        inj2.TryInject(Button(0, true), Mon, false); // not allowed
+        inj2.TryInject(Button(0, true), Mon, () => false); // not allowed
         Assert.Equal(0, inj2.HeldCount);
+    }
+
+    [Fact]
+    public void Control_revoked_between_first_and_second_read_sends_nothing()
+    {
+        var (inj, sent) = Make();
+        int reads = 0;
+        var result = inj.TryInject(Button(0, true), Mon, () => ++reads == 1); // true, then false
+        Assert.Equal(InjectionResult.NotAllowed, result);
+        Assert.True(reads >= 2);
+        Assert.Empty(sent);
+        Assert.Equal(0, inj.HeldCount);
+    }
+
+    [Fact]
+    public void Control_is_read_while_holding_the_held_input_gate()
+    {
+        var (inj, _) = Make();
+        bool heldGateTaken = false;
+        inj.TryInject(Button(0, true), Mon, () =>
+        {
+            // ReleaseAll on another thread must block while the authoritative check runs.
+            var other = Task.Run(() => inj.ReleaseAll());
+            heldGateTaken |= !other.Wait(50);
+            return true;
+        });
+        Assert.True(heldGateTaken);
     }
 
     [Fact]
@@ -91,7 +118,7 @@ public class InputInjectorReleaseTests
     {
         bool fail = false;
         var (inj, sent) = Make(() => fail ? 0 : 1);
-        inj.TryInject(Button(0, true), Mon, true);
+        inj.TryInject(Button(0, true), Mon, () => true);
         fail = true;
         sent.Clear();
         inj.ReleaseAll();

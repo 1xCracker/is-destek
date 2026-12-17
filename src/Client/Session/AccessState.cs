@@ -46,7 +46,8 @@ public sealed class AccessState
             throw new ArgumentOutOfRangeException(nameof(kind));
         lock (_gate)
         {
-            if (kind == AccessKind.View) _view = false;
+            // Control without view is none (ConsentDecision invariant): revoking view also revokes control.
+            if (kind == AccessKind.View) { _control = false; _view = false; }
             else _control = false;
         }
         RaiseChanged();

@@ -26,10 +26,20 @@ public class ClientSessionTests
         public readonly List<Envelope> AllSent = new();
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> Log = new();
         public Exception? FailReceiveWith;
+        /// <summary>Every attempted Ciphertext record in seal order, with whether it was delivered.</summary>
+        public readonly List<(Envelope Env, bool Delivered)> Attempts = new();
+        public int FailNextCiphertextSends;
         public bool Closed;
 
         public Task SendAsync(byte[] frame, CancellationToken ct)
         {
+            var parsed = Envelope.Parse(frame);
+            if (parsed.Type == MessageType.Ciphertext)
+            {
+                bool fail = Interlocked.Decrement(ref FailNextCiphertextSends) >= 0;
+                lock (Attempts) Attempts.Add((parsed, !fail));
+                if (fail) throw new WebSocketException("send failed");
+            }
             lock (AllSent) AllSent.Add(Envelope.Parse(frame));
             Log.Enqueue("send:" + Envelope.Parse(frame).Type);
             Sent.Writer.TryWrite(frame);
@@ -160,11 +170,15 @@ public class ClientSessionTests
         /// <summary>Flags of every Access message the client has sent so far, in order (independent decoder).</summary>
         public byte[] AccessFlagsSent()
         {
+            // Decode every attempted record in order (the counter advances on failed sends too),
+            // report only delivered Access messages.
             using var observer = new SecureChannel(_key!, isClient: false);
-            return Transport.Snapshot().Where(e => e.Type == MessageType.Ciphertext)
-                .Select(e => ChannelMessage.Decode(observer.Open(e.Payload)))
-                .Where(m => m.Kind == ChannelMessageKind.Access)
-                .Select(m => m.Body.Single()).ToArray();
+            (Envelope Env, bool Delivered)[] attempts;
+            lock (Transport.Attempts) attempts = Transport.Attempts.ToArray();
+            return attempts
+                .Select(a => (Msg: ChannelMessage.Decode(observer.Open(a.Env.Payload)), a.Delivered))
+                .Where(x => x.Delivered && x.Msg.Kind == ChannelMessageKind.Access)
+                .Select(x => x.Msg.Body.Single()).ToArray();
         }
 
         public async Task WaitForAccessCountAsync(int n)
@@ -493,6 +507,27 @@ public class ClientSessionTests
         h.Session.Disconnect();
         await h.FinishAsync();
         Assert.Equal(new byte[] { V | C, V, 0 }, h.AccessFlagsSent()); // already 0: nothing more at the end
+    }
+
+    [Fact]
+    public async Task Failed_Access_send_is_retried_on_the_next_change()
+    {
+        var h = new Harness();
+        await h.ActivateAsync(new ConsentDecision(true, true));
+        ChannelMessageKind kind;
+        do (kind, _) = await h.NextSecureAsync(); while (kind != ChannelMessageKind.Tile); // capture send done
+
+        h.Transport.FailNextCiphertextSends = 1;
+        h.Session.Access.Revoke(AccessKind.Control);      // Access(V) send fails
+        await Task.Delay(50);
+        Assert.Equal(new byte[] { V | C }, h.AccessFlagsSent());
+
+        h.Session.Access.Revoke(AccessKind.Control);      // same state, but V was never delivered
+        await h.WaitForAccessCountAsync(2);
+        Assert.Equal(new byte[] { V | C, V }, h.AccessFlagsSent());
+
+        h.Session.Disconnect();
+        await h.FinishAsync();
     }
 
     [Fact]

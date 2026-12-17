@@ -10,8 +10,8 @@ public enum InjectionResult { Injected, NotAllowed, Blocked, Rejected }
 public sealed record InjectionBlockedInfo(InputEvent Event, int LastError);
 
 /// <summary>
-/// Injects remote input via SendInput. Refuses unless the caller explicitly passes
-/// controlAllowed=true (consent enforcement point). SendInput returning 0 (UAC /
+/// Injects remote input via SendInput. Refuses unless the caller-supplied live
+/// consent check returns true at send time (re-read under the held-input gate). SendInput returning 0 (UAC /
 /// secure desktop / UIPI) is reported as InjectionResult.Blocked and raises
 /// <see cref="InjectionBlocked"/>; it never throws.
 /// </summary>
@@ -52,8 +52,8 @@ public sealed class InputInjector
         return new Point(Math.Min(px, monitor.Right - 1), Math.Min(py, monitor.Bottom - 1));
     }
 
-    public bool Inject(InputEvent e, Rectangle monitorBounds, bool controlAllowed)
-        => TryInject(e, monitorBounds, controlAllowed) == InjectionResult.Injected;
+    public bool Inject(InputEvent e, Rectangle monitorBounds, Func<bool> isControlAllowed)
+        => TryInject(e, monitorBounds, isControlAllowed) == InjectionResult.Injected;
 
     /// <summary>Number of mouse buttons and keys currently held down by injected input.</summary>
     internal int HeldCount { get { lock (_heldGate) return _heldButtons.Count + _heldKeys.Count; } }
@@ -81,15 +81,25 @@ public sealed class InputInjector
         }
     }
 
-    public InjectionResult TryInject(InputEvent e, Rectangle monitorBounds, bool controlAllowed)
+    /// <param name="isControlAllowed">
+    /// Live consent check (e.g. <c>() =&gt; access.ControlAllowed</c>). It is read once early (cheap
+    /// refusal) and again, authoritatively, inside the held-input gate immediately before SendInput.
+    /// </param>
+    public InjectionResult TryInject(InputEvent e, Rectangle monitorBounds, Func<bool> isControlAllowed)
     {
-        if (!controlAllowed) return InjectionResult.NotAllowed;
+        ArgumentNullException.ThrowIfNull(isControlAllowed);
+        if (!isControlAllowed()) return InjectionResult.NotAllowed;
         ArgumentNullException.ThrowIfNull(e);
         var inputs = Build(e, monitorBounds);
         if (inputs.Length == 0) return InjectionResult.Rejected;
         int sent, err;
-        lock (_heldGate)   // same gate as ReleaseAll: a press can never land after a release sweep
+        // Guarantee: the consent check and the send happen under the same gate as ReleaseAll. If control
+        // is already off when the gate is taken, nothing is sent. If control is revoked after the check
+        // but while this send is in progress, the press is tracked here and released by the ReleaseAll
+        // that the revoke triggers (it waits for this gate), so it is never left held.
+        lock (_heldGate)
         {
+            if (!isControlAllowed()) return InjectionResult.NotAllowed;
             (sent, err) = _send(inputs);
             if (sent > 0) TrackHeld(e);
         }

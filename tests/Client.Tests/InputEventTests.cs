@@ -73,8 +73,8 @@ public class InputEventTests
         int calls = 0;
         var inj = new InputInjector(_ => { calls++; return (1, 0); });
         var ev = new InputEvent(InputKind.Key, 0, 0, 0, 0x41, true);
-        Assert.False(inj.Inject(ev, new Rectangle(0, 0, 100, 100), controlAllowed: false));
-        Assert.Equal(InjectionResult.NotAllowed, inj.TryInject(ev, new Rectangle(0, 0, 100, 100), false));
+        Assert.False(inj.Inject(ev, new Rectangle(0, 0, 100, 100), isControlAllowed: () => false));
+        Assert.Equal(InjectionResult.NotAllowed, inj.TryInject(ev, new Rectangle(0, 0, 100, 100), () => false));
         Assert.Equal(0, calls);
     }
 
@@ -84,7 +84,7 @@ public class InputEventTests
         int calls = 0;
         var inj = new InputInjector(i => { calls++; return (i.Length, 0); });
         var ev = new InputEvent(InputKind.Text, 0, 0, 0, 'a', true);
-        Assert.True(inj.Inject(ev, new Rectangle(0, 0, 100, 100), true));
+        Assert.True(inj.Inject(ev, new Rectangle(0, 0, 100, 100), () => true));
         Assert.Equal(1, calls);
     }
 
@@ -95,7 +95,7 @@ public class InputEventTests
         InjectionBlockedInfo? seen = null;
         inj.InjectionBlocked += e => seen = e;
         var ev = new InputEvent(InputKind.MouseButton, 0, 0, 0, 0, true);
-        Assert.Equal(InjectionResult.Blocked, inj.TryInject(ev, new Rectangle(0, 0, 100, 100), true));
+        Assert.Equal(InjectionResult.Blocked, inj.TryInject(ev, new Rectangle(0, 0, 100, 100), () => true));
         Assert.Equal(ev, seen!.Event);
         Assert.Equal(5, seen.LastError);
     }
@@ -118,8 +118,8 @@ public class InputEventTests
         int calls = 0;
         var inj = new InputInjector(_ => { calls++; return (1, 0); });
         var bad = new InputEvent(InputKind.Key, 0, 0, 0, 0, true);
-        Assert.Equal(InjectionResult.Rejected, inj.TryInject(bad, new Rectangle(0, 0, 10, 10), true));
-        Assert.False(inj.Inject(bad, new Rectangle(0, 0, 10, 10), true));
+        Assert.Equal(InjectionResult.Rejected, inj.TryInject(bad, new Rectangle(0, 0, 10, 10), () => true));
+        Assert.False(inj.Inject(bad, new Rectangle(0, 0, 10, 10), () => true));
         Assert.Equal(0, calls);
     }
 
@@ -129,7 +129,7 @@ public class InputEventTests
         var inj = new InputInjector(_ => (0, 1));
         inj.InjectionBlocked += _ => throw new InvalidOperationException();
         var ev = new InputEvent(InputKind.MouseButton, 0, 0, 0, 0, true);
-        Assert.Equal(InjectionResult.Blocked, inj.TryInject(ev, new Rectangle(0, 0, 10, 10), true));
+        Assert.Equal(InjectionResult.Blocked, inj.TryInject(ev, new Rectangle(0, 0, 10, 10), () => true));
     }
 
     [Theory]
