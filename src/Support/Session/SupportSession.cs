@@ -1,3 +1,4 @@
+using Shared.Transport;
 using System.Drawing;
 using System.IO;
 using System.Net.WebSockets;
@@ -103,6 +104,9 @@ public sealed class SupportSession
 
     /// <summary>The customer side could not inject the last input (UAC / secure desktop).</summary>
     public event Action? InputBlocked;
+
+    /// <summary>The customer is using their own mouse or keyboard; remote input is paused for a moment.</summary>
+    public event Action? InputPaused;
 
     /// <summary>Raised once when the session is over; view and control are already cleared.</summary>
     public event Action<SupportEndReason>? Ended;
@@ -310,6 +314,10 @@ public sealed class SupportSession
             case ChannelMessageKind.InputBlocked:
                 if (body.Length != 0) return false;
                 try { InputBlocked?.Invoke(); } catch { }
+                return true;
+            case ChannelMessageKind.InputPaused:
+                if (body.Length != 0) return false;
+                try { InputPaused?.Invoke(); } catch { }
                 return true;
             default:
                 return false;   // Input (or anything else) never comes from the customer

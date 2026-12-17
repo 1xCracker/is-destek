@@ -1,0 +1,12 @@
+# Production relay behind Caddy. Caddy obtains and renews the TLS certificate for the domain
+# automatically and proxies WebSocket upgrades to the relay on loopback.
+#
+# Replace relay.ornek.com with your domain (its DNS must point at this server).
+relay.ornek.com {
+    reverse_proxy 127.0.0.1:5113 {
+        # Keep idle sockets open; the relay sends keep-alive pings every 20 s.
+        transport http {
+            read_timeout 0
+        }
+    }
+}

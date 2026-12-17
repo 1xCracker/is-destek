@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using Shared.Transport;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
@@ -93,6 +94,7 @@ public partial class MainWindow : Window
         // is posted to the UI thread. The viewer clips or drops every tile (R3).
         session.TileReceived += (rect, jpeg) => OnTile(session, rect, jpeg);
         session.InputBlocked += () => Dispatcher.InvokeAsync(() => { if (_session == session) ShowNotice(Strings.InputBlockedNotice); });
+        session.InputPaused += () => Dispatcher.InvokeAsync(() => { if (_session == session) ShowNotice(Strings.InputPausedNotice); });
         session.Ended += reason => Dispatcher.InvokeAsync(() => OnEnded(session, reason));
 
         _session = session;

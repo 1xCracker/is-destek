@@ -1,16 +1,5 @@
 namespace Support.Session;
 
-/// <summary>One relay connection carrying serialized <see cref="Shared.Envelope"/> frames.</summary>
-public interface IRelayTransport : IAsyncDisposable
-{
-    Task SendAsync(byte[] frame, CancellationToken ct);
-
-    /// <summary>One whole frame, or null when the connection was closed by the other end.</summary>
-    Task<byte[]?> ReceiveAsync(CancellationToken ct);
-
-    Task CloseAsync();
-}
-
 /// <summary>
 /// Idle → Connecting (hash, connect, Hello) → Securing (SPAKE2 as party B) → WaitingForAccess (channel up,
 /// customer has not granted view) → Active (view granted; control only if also granted) → Ended.

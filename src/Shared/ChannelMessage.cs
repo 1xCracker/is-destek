@@ -16,6 +16,8 @@ public enum ChannelMessageKind : byte
     InputBlocked = 4,
     /// <summary>Client to support: captured monitor size, two little-endian int32 (width, height).</summary>
     ScreenInfo = 5,
+    /// <summary>Client to support: the customer is using their own mouse or keyboard, remote input is paused. Empty body.</summary>
+    InputPaused = 6,
 }
 
 /// <summary>

@@ -1,4 +1,5 @@
 ﻿using System.Windows;
+using Shared.Transport;
 using Client.Input;
 using Client.Session;
 

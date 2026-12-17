@@ -1,3 +1,4 @@
+using Shared.Transport;
 using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -13,8 +14,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Logging;
 using Shared;
 using Support.Session;
-using ClientTransport = Client.Session.IRelayTransport;
-using SupportTransport = Support.Session.IRelayTransport;
+
 
 namespace EndToEnd;
 
@@ -73,7 +73,7 @@ public sealed class FrameTape
 }
 
 /// <summary>WebSocket to the in-process relay; implements both apps' transport contracts and tapes every frame.</summary>
-public sealed class TestTransport : ClientTransport, SupportTransport
+public sealed class TestTransport : IRelayTransport
 {
     private const int MaxFrameBytes = 4 * 1024 * 1024;
     private readonly WebSocket _ws;
@@ -283,7 +283,7 @@ public sealed class Customer
         Frames = new FakeFrameSource(bounds ?? DefaultBounds);
         Consent = new ScriptedConsent(answer);
         Session = new ClientSession(
-            async ct => (ClientTransport)await TestTransport.ConnectAsync(relay, tape, "customer", ct),
+            async ct => (IRelayTransport)await TestTransport.ConnectAsync(relay, tape, "customer", ct),
             Consent, new InputInjector(Recorder.Send), Frames);
         Session.StateChanged += s => States.Enqueue(s);
         Session.CodeReady += _ => CodeReady.TrySetResult();   // the display code itself is not kept
@@ -313,7 +313,7 @@ public sealed class Supporter
     public Supporter(RelayFactory relay, FrameTape tape, string party = "supporter", Func<string, string>? hashForRouting = null)
     {
         Session = new SupportSession(
-            async ct => (SupportTransport)await TestTransport.ConnectAsync(relay, tape, party, ct),
+            async ct => (IRelayTransport)await TestTransport.ConnectAsync(relay, tape, party, ct),
             hashForRouting ?? RouteHashCache.Of);
         Session.TileReceived += (r, j) => Tiles.Enqueue((r, j));
         Session.AccessChanged += (v, c) => AccessLog.Enqueue((v, c));

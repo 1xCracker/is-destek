@@ -16,6 +16,8 @@ public sealed class RelayHub
     public static readonly TimeSpan DefaultTtl = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan MaxTtl = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
+    /// <summary>A paired room ends after this long, whatever the peers do (bounds resource use and forgotten rooms).</summary>
+    public static readonly TimeSpan MaxRoomLifetime = TimeSpan.FromHours(2);
 
     private sealed class Room
     {
@@ -107,9 +109,11 @@ public sealed class RelayHub
                 await SendAsync(room, room.Host, new Envelope(MessageType.Joined, "", []).Serialize(), ct);
             }
 
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            lifetime.CancelAfter(MaxRoomLifetime);
             while (true)
             {
-                var data = await ReceiveFrameAsync(ws, MaxFrameBytes, ct);
+                var data = await ReceiveFrameAsync(ws, MaxFrameBytes, lifetime.Token);
                 if (data is null) break;
                 Envelope env;
                 try { env = Envelope.Parse(data); } catch (FormatException) { break; }
@@ -117,7 +121,7 @@ public sealed class RelayHub
                 if (env.Type is not (MessageType.Spake or MessageType.Ciphertext)) break;
                 var peer = isHost ? room.Joiner : room.Host;
                 if (peer is null || peer.State != WebSocketState.Open) continue; // peer not yet joined: drop
-                await SendAsync(room, peer, data, ct);
+                await SendAsync(room, peer, data, lifetime.Token);
             }
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or InvalidOperationException)

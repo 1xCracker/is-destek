@@ -29,4 +29,5 @@
   <data name="RecentEmpty" xml:space="preserve"><value>No connections yet. Enter the 12-digit code from the customer's screen.</value></data>
   <data name="RecentCodeFormat" xml:space="preserve"><value>Code: •••• {0}</value></data>
   <data name="RecentInProgress" xml:space="preserve"><value>In progress</value></data>
+  <data name="InputPausedNotice" xml:space="preserve"><value>The customer is using their computer. Remote control is paused for a moment.</value></data>
 </root>

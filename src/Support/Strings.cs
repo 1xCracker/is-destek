@@ -1,3 +1,4 @@
+using Shared.Transport;
 using System.Globalization;
 using System.Resources;
 
@@ -35,4 +36,5 @@ public static class Strings
     public static string RecentEmpty => Get(nameof(RecentEmpty));
     public static string RecentCodeFormat => Get(nameof(RecentCodeFormat));
     public static string RecentInProgress => Get(nameof(RecentInProgress));
+    public static string InputPausedNotice => Get(nameof(InputPausedNotice));
 }

@@ -29,4 +29,5 @@
   <data name="RecentEmpty" xml:space="preserve"><value>Henüz bağlantı yok. Müşterinin ekranındaki 12 haneli kodu girin.</value></data>
   <data name="RecentCodeFormat" xml:space="preserve"><value>Kod: •••• {0}</value></data>
   <data name="RecentInProgress" xml:space="preserve"><value>Devam ediyor</value></data>
+  <data name="InputPausedNotice" xml:space="preserve"><value>Müşteri kendi bilgisayarını kullanıyor. Uzak kontrol kısa süre duraklatıldı.</value></data>
 </root>

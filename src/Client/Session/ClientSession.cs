@@ -1,3 +1,4 @@
+using Shared.Transport;
 using System.IO;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
@@ -149,6 +150,7 @@ public sealed class ClientSession
                 await SendSecureAsync(transport, channel, ChannelMessageKind.ScreenInfo,
                     ChannelMessage.ScreenInfoBody(_frames.MonitorBounds.Size), token);
                 var t = transport; var c = channel;
+                _frames.MonitorBoundsChanged += _ => Volatile.Write(ref _screenInfoPending, 1);
                 captureTask = Task.Run(() => CaptureLoopAsync(t, c, token), CancellationToken.None);
             }
 
@@ -228,6 +230,18 @@ public sealed class ClientSession
         catch (Exception) { End(SessionEndReason.Error); }
     }
 
+    // The supporter is told at most once per second that their input is paused (keeps the channel quiet).
+    private long _lastPausedNoticeTicks = long.MinValue;
+
+    private bool ShouldNotifyPaused()
+    {
+        long now = DateTimeOffset.UtcNow.UtcTicks;
+        long last = Interlocked.Read(ref _lastPausedNoticeTicks);
+        if (last != long.MinValue && now - last < TimeSpan.TicksPerSecond) return false;
+        Interlocked.Exchange(ref _lastPausedNoticeTicks, now);
+        return true;
+    }
+
     private async Task HandleInputAsync(IRelayTransport transport, SecureChannel channel, InputEvent e, CancellationToken token)
     {
         // Ruling G: the single injection path; consent is read live (and re-read under the injector's
@@ -238,7 +252,11 @@ public sealed class ClientSession
         try { InputProcessed?.Invoke(result); } catch { }
         if (result == InjectionResult.Blocked)
             await SendSecureAsync(transport, channel, ChannelMessageKind.InputBlocked, [], token);
+        else if (result == InjectionResult.LocalBusy && ShouldNotifyPaused())
+            await SendSecureAsync(transport, channel, ChannelMessageKind.InputPaused, [], token);
     }
+
+    private int _screenInfoPending;   // set when the captured size changed; cleared when ScreenInfo is sent
 
     private async Task CaptureLoopAsync(IRelayTransport transport, SecureChannel channel, CancellationToken token)
     {
@@ -247,6 +265,9 @@ public sealed class ClientSession
             await _frames.RunAsync(async (tile, ct) =>
             {
                 if (!Access.ViewAllowed) return;   // checked per tile, not once
+                if (Interlocked.Exchange(ref _screenInfoPending, 0) == 1)
+                    await SendSecureAsync(transport, channel, ChannelMessageKind.ScreenInfo,
+                        ChannelMessage.ScreenInfoBody(_frames.MonitorBounds.Size), ct);
                 await SendSecureAsync(transport, channel, ChannelMessageKind.Tile, tile, ct);
             }, token);
         }

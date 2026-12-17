@@ -1,3 +1,4 @@
+using Shared.Transport;
 using System.Drawing;
 using System.Drawing.Imaging;
 using Client.Capture;

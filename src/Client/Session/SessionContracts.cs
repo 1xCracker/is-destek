@@ -2,17 +2,6 @@ using System.Drawing;
 
 namespace Client.Session;
 
-/// <summary>One relay connection carrying serialized <see cref="Shared.Envelope"/> frames.</summary>
-public interface IRelayTransport : IAsyncDisposable
-{
-    Task SendAsync(byte[] frame, CancellationToken ct);
-
-    /// <summary>One whole frame, or null when the connection was closed by the other end.</summary>
-    Task<byte[]?> ReceiveAsync(CancellationToken ct);
-
-    Task CloseAsync();
-}
-
 /// <summary>Asks the customer what to allow. Must return <see cref="ConsentDecision.None"/> on deny/close
 /// and must honour cancellation (close the prompt).</summary>
 public interface IConsentPrompt
@@ -25,6 +14,13 @@ public interface IFrameSource
 {
     /// <summary>Bounds of the captured monitor in virtual-desktop pixels (also used to place input).</summary>
     Rectangle MonitorBounds { get; }
+
+    /// <summary>Raised when the captured size changes (display mode change). Default: never raised.</summary>
+    event Action<Rectangle>? MonitorBoundsChanged
+    {
+        add { }
+        remove { }
+    }
 
     Task RunAsync(Func<byte[], CancellationToken, Task> sendTile, CancellationToken ct);
 }

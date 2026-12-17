@@ -1,12 +1,11 @@
 using System.IO;
 using System.Net.WebSockets;
 
-namespace Support.Session;
+namespace Shared.Transport;
 
 /// <summary>
 /// <see cref="IRelayTransport"/> over a client WebSocket. Only wss:// is accepted, except ws:// to a
 /// loopback host for local development. Frames above <see cref="MaxFrameBytes"/> abort the connection.
-/// (Same behaviour as the customer app's transport; the Support app does not reference the Client project.)
 /// </summary>
 public sealed class WebSocketRelayTransport : IRelayTransport
 {

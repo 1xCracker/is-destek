@@ -27,10 +27,15 @@ public sealed class ScreenFrameSource : IFrameSource
             throw new ArgumentOutOfRangeException(nameof(monitorIndex));
         _monitorIndex = monitorIndex;
         _quality = Math.Clamp(jpegQuality, 10, 95);
-        MonitorBounds = monitors[monitorIndex].Bounds;
+        _bounds = monitors[monitorIndex].Bounds;
     }
 
-    public Rectangle MonitorBounds { get; }
+    private Rectangle _bounds;
+
+    /// <summary>The monitor rectangle; its size follows the captured frame after a display mode change.</summary>
+    public Rectangle MonitorBounds => _bounds;
+
+    public event Action<Rectangle>? MonitorBoundsChanged;
 
     public Task RunAsync(Func<byte[], CancellationToken, Task> sendTile, CancellationToken ct)
         => Task.Run(async () =>
@@ -40,6 +45,13 @@ public sealed class ScreenFrameSource : IFrameSource
             await CaptureLoop.RunAsync(capturer, async (frame, dirty) =>
             {
                 var size = new Size(frame.Width, frame.Height);
+                if (size != _bounds.Size)
+                {
+                    // Display mode changed: keep the origin, follow the new size, and resend the whole frame.
+                    _bounds = new Rectangle(_bounds.Location, size);
+                    first = true;
+                    MonitorBoundsChanged?.Invoke(_bounds);
+                }
                 Rectangle[] regions = first || dirty.Length == 0 || dirty.Length > MaxRectsBeforeFullFrame
                     ? [new Rectangle(Point.Empty, size)]
                     : dirty;

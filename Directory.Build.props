@@ -1,0 +1,7 @@
+<Project>
+  <!-- Every project restores from a committed lock file, so builds use exactly the versions reviewed. -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+</Project>

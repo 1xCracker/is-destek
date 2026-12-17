@@ -9,7 +9,7 @@ Windows için, teknik destek amaçlı bir uzaktan masaüstü uygulaması. Müşt
 1. **Müşteri uygulaması** (`Client`) açılır ve 12 haneli bir kod gösterir. Kod 5 dakika geçerlidir ve tek kullanımlıktır.
 2. Müşteri kodu destek uzmanına söyler.
 3. **Destek uygulaması** (`Support`) kodu alır ve bağlanır. İki taraf SPAKE2 ile eşleşir; kod hiçbir zaman açık metin olarak aracı sunucuya gitmez.
-4. Eşleşme tamamlanınca destek uzmanı müşterinin ekranını görür ve (izin verilmişse) kontrol eder.
+4. Eşleşme tamamlanınca destek uzmanı müşterinin ekranını görür ve kontrol eder. Yetkiler otomatik verilir; onay penceresi çıkmaz.
 5. Müşteri, ana penceredeki **Bağlantıyı sonlandır** düğmesiyle oturumu istediği an bitirebilir.
 
 **Yerel öncelik:** Müşteri kendi fare veya klavyesini kullanırsa uzak giriş 1 saniye duraklatılır. Müşteri boşta kalınca destek kontrolü yeniden alabilir.
@@ -65,6 +65,21 @@ Varsayılan adres yerel geliştirme içindir. Başka bir adres vermek için iki 
 
 Yerel dışındaki adresler **`wss://`** ile başlamak zorunda. Düz `ws://` yalnızca `localhost` ve `127.0.0.1` için kabul edilir.
 
+## Üretim: aracı sunucu
+
+Aracı sunucu, internetten erişilebilen bir sunucuda, TLS sağlayan bir ters vekil arkasında çalışmalı. Örnek yapılandırma: [deploy/Caddyfile](deploy/Caddyfile).
+
+1. Sunucuya .NET 8 Runtime kur ve relay'i yayınla: `dotnet publish src/Relay -c Release -o C:\relay`
+2. Relay'i yalnızca yerel arayüzde dinlet (dış dünyaya açık olmasın):
+   ```
+   :ASPNETCORE_URLS = "http://127.0.0.1:5113"
+   dotnet C:\relay\Relay.dll
+   ```
+3. Caddy ile alan adını ve sertifikayı ayarla (Caddy sertifikayı kendisi alır ve yeniler).
+4. Uygulamaları `--relay wss://relay.ornek.com/ws` ile başlat ya da `REMOTE_SUPPORT_RELAY` değişkenini ayarla.
+
+Relay, 20 saniyede bir canlılık paketi gönderir; ters vekil bağlantıları bu süreden uzun açık tutmalı.
+
 ## Derleme ve yayınlama
 
 Çözümü derle ve testleri çalıştır:
@@ -98,12 +113,14 @@ Ayrıntılı tasarım: [docs/superpowers/specs/2026-12-16-uzak-destek-tasarim.md
 
 ## Bilinen sınırlamalar
 
-- **Aracı sunucu TLS taşımaz.** Üretimde bir ters vekil (Caddy, nginx vb.) önüne konmalı; uygulamalar `wss://` bekler.
 - **Otomatik onay:** Kodu gören biri oturum sırasında kontrol alabilir. Oturum açılırken ayrı bir kullanıcı onayı yok.
 - **Yönetici pencereleri:** UAC istemleri ve yönetici yetkili pencereler kontrol edilemez; bu pencerelerde tıklamalar sessizce yok sayılır. Müşteri bu istemleri kendisi onaylamalı.
 - **GDI yedeği yok:** Desktop Duplication desteklenmeyen ortamlarda (bazı sanal makineler, RDP oturumları) oturum başlamaz.
 - **Çok ekran:** Yalnızca birincil ekran paylaşılır.
-- **Büyük ekran değişikliği:** Oturum sırasında çözünürlük değişirse görüntü eşleştirmesi güncellenmez.
+- **Çözünürlük değişikliği:** Oturum sırasında ekran boyutu değişirse görüntü ve giriş eşlemesi yeni boyuta göre güncellenir; bu, tam kare yeniden gönderilerek yapılır.
+- **Yerel giriş:** Müşteri kendi fare/klavyesini kullanırsa uzak giriş 1 saniye duraklar; destek tarafına "müşteri kendi bilgisayarını kullanıyor" bildirimi gösterilir.
+- **Relay sınırları:** Aynı anda en fazla 2000 bağlantı, IP başına dakikada 60 bağlantı denemesi ve bir odanın en fazla 2 saat açık kalması.
+- **Bağımlılık:** Vortice.Direct3D11 üzerinden gelen SharpGen.Runtime paketi hâlâ prerelease (2.4.2-beta); kararlı bir 2.x sürümü bulunamadı. Diğer bağımlılıklar tam sürüme sabitlendi ve `packages.lock.json` ile kilitlendi.
 - **Bağımlılıklar:** Vortice.Direct3D11 üzerinden gelen SharpGen paketi prerelease sürümünde; BouncyCastle sabit zamanlı olmayan çarpım kullanıyor. v1 için kabul edildi.
 - **Mac ve Linux yok;** dosya aktarımı, ses ve panoya erişim kapsam dışı.
 

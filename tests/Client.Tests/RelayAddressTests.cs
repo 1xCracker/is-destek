@@ -1,3 +1,4 @@
+using Shared.Transport;
 using Client.Session;
 
 namespace Client.Tests;

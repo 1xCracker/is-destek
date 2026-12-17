@@ -1,4 +1,4 @@
-namespace Client.Session;
+namespace Shared.Transport;
 
 /// <summary>
 /// Where the client connects: <c>--relay &lt;url&gt;</c>, else the <c>REMOTE_SUPPORT_RELAY</c> environment variable,
