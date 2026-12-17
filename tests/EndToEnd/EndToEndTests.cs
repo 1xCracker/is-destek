@@ -452,7 +452,9 @@ public class EndToEndTests : IClassFixture<RelayFactory>
             Assert.Equal(InjectionResult.Injected, Assert.Single(c.InputResults));
             Assert.True(IsMouseFlag(Assert.Single(c.Recorder.Snapshot()), MOUSEEVENTF_LEFTDOWN));
 
-            c.Session.Access.Revoke(AccessKind.Control);   // what the customer's banner does
+            // Revoke driven by the test. (The customer's banner only calls Disconnect; the production revoke path
+            // is the AccessState/consent logic, which this call exercises directly.)
+            c.Session.Access.Revoke(AccessKind.Control);
 
             // The held button is released at once, through the same sender.
             var rec = c.Recorder.Snapshot();
@@ -489,7 +491,8 @@ public class EndToEndTests : IClassFixture<RelayFactory>
         {
             Assert.False(s.Session.ControlAllowed);
 
-            // The consent flow grants control mid-session (ConsentDecision.ApplyTo is the only grant path).
+            // Test-only path: production has no mid-session grant (consent is asked once, before Active). The test
+            // calls the internal ConsentDecision.ApplyTo, the only grant path, to show the Access update both ways.
             new ConsentDecision(true, true).ApplyTo(c.Session.Access);
             await WaitForAccessAsync(s, view: true, control: true, "Access(view, control) at supporter after grant");
             Assert.True(s.Session.ControlAllowed);
