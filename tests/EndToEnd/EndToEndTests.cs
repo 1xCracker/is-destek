@@ -459,9 +459,18 @@ public class EndToEndTests : IClassFixture<RelayFactory>
             Assert.Equal(2, rec.Length);
             Assert.True(IsMouseFlag(rec[1], MOUSEEVENTF_LEFTUP), "revoke must send the left-button up");
 
-            // Current behaviour (Task 8 report, known limitation 6): the revoke is enforced locally but not sent to
-            // the supporter, so the supporter still believes it has control and its next input does leave.
-            Assert.True(s.Session.ControlAllowed);
+            // The revoke reaches the supporter as an Access update (view on, control off).
+            await WaitForAccessAsync(s, view: true, control: false, "Access(view, no control) at supporter after revoke");
+            Assert.False(s.Session.ControlAllowed);
+            Assert.True(s.Session.ViewAllowed);
+
+            // An honest supporter now drops input before the network...
+            int sealedBefore = Frames("supporter", true, MessageType.Ciphertext).Length;
+            s.Session.SendInput(new InputEvent(InputKind.MouseButton, 30000, 30000, 1, 0, true));
+            Assert.Equal(sealedBefore, Frames("supporter", true, MessageType.Ciphertext).Length);
+
+            // ...and input that does arrive (forged supporter) is still refused by the customer.
+            s.ForgeControlFlag();
             s.Session.SendInput(new InputEvent(InputKind.MouseButton, 30000, 30000, 1, 0, true));
             await Wait.Until(() => c.InputResults.Count == 2, "post-revoke input processed");
             Assert.Equal(InjectionResult.NotAllowed, c.InputResults.Last());
@@ -470,6 +479,37 @@ public class EndToEndTests : IClassFixture<RelayFactory>
         }
         finally { await StopAllAsync(c, s); }
     }
+
+    [Fact]
+    public async Task F2_granting_control_reaches_supporter_via_Access_and_revoke_flips_it_back()
+    {
+        var code = NewCode();
+        var (c, s) = await ActiveSessionAsync(code, ViewOnly);
+        try
+        {
+            Assert.False(s.Session.ControlAllowed);
+
+            // The consent flow grants control mid-session (ConsentDecision.ApplyTo is the only grant path).
+            new ConsentDecision(true, true).ApplyTo(c.Session.Access);
+            await WaitForAccessAsync(s, view: true, control: true, "Access(view, control) at supporter after grant");
+            Assert.True(s.Session.ControlAllowed);
+
+            s.Session.SendInput(new InputEvent(InputKind.MouseMove, 100, 100, 0, 0, false));
+            await Wait.Until(() => c.InputResults.Count == 1, "input after grant processed");
+            Assert.Equal(InjectionResult.Injected, Assert.Single(c.InputResults));
+            Assert.Equal(1, c.Recorder.Count);
+
+            c.Session.Access.Revoke(AccessKind.Control);
+            await WaitForAccessAsync(s, view: true, control: false, "Access(view, no control) at supporter after revoke");
+            Assert.False(s.Session.ControlAllowed);
+        }
+        finally { await StopAllAsync(c, s); }
+    }
+
+    /// <summary>Waits (bounded) until the supporter's latest received Access message has these flags.</summary>
+    private static Task WaitForAccessAsync(Supporter s, bool view, bool control, string what)
+        => Wait.Until(() => s.AccessLog.LastOrDefault() is var a && a.View == view && a.Control == control
+                            && s.Session.ViewAllowed == view && s.Session.ControlAllowed == control, what);
 
     // ------------------------------------------------------------------ (g) disconnect + code lifecycle
 
