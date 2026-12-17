@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Xml.Linq;
-using Shared.Localization;
 
 namespace Shared.Tests;
 
@@ -40,16 +38,5 @@ public class LocalizationTests
             Assert.False(string.IsNullOrWhiteSpace(en[key]), $"en {key}");
             Assert.False(string.IsNullOrWhiteSpace(tr[key]), $"tr {key}");
         }
-    }
-
-    [Theory]
-    [InlineData("tr", "tr")]
-    [InlineData("tr-TR", "tr")]
-    [InlineData("en-US", "en")]
-    [InlineData("de-DE", "en")]
-    [InlineData("", "en")]
-    public void Localization_CultureMapsToLanguage(string culture, string expected)
-    {
-        Assert.Equal(expected, LanguageSelector.Resolve(CultureInfo.GetCultureInfo(culture)));
     }
 }

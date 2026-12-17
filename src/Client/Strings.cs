@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Resources;
-using Shared.Localization;
 
 namespace Client;
 
@@ -9,7 +8,7 @@ public static class Strings
     private static readonly ResourceManager Rm = new("Client.Resources.Strings", typeof(Strings).Assembly);
 
     private static string Get(string key) =>
-        Rm.GetString(key, LanguageSelector.ResourceCulture(CultureInfo.CurrentUICulture)) ?? key;
+        Rm.GetString(key, CultureInfo.CurrentUICulture) ?? key;
 
     public static string CodeLabel => Get(nameof(CodeLabel));
     public static string Connect => Get(nameof(Connect));
